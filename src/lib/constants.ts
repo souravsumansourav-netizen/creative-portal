@@ -47,9 +47,9 @@ export const formatBytes = (n: number) =>
   n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} KB`;
 
 // Reference ("original") image shown next to the creator's upload on the review screen.
-// URL = base + SKU (upper-case) + "_1.jpg?". Override the base with NEXT_PUBLIC_REFERENCE_IMAGE_BASE if the
+// URL = base + SKU (upper-case) + "_1.jpg?" (_2, _3 are other angles). Override the base with NEXT_PUBLIC_REFERENCE_IMAGE_BASE if the
 // catalogue's content hash (the "dwf82e38ca" part) ever changes.
 export const REFERENCE_IMAGE_BASE =
   process.env.NEXT_PUBLIC_REFERENCE_IMAGE_BASE ??
   "https://www.tanishq.co.in/dw/image/v2/BKCK_PRD/on/demandware.static/-/Sites-Tanishq-product-catalog/default/dwf82e38ca/images/hi-res/";
-export const referenceUrl = (sku: string) => `${REFERENCE_IMAGE_BASE}${sku.trim().toUpperCase()}_1.jpg?`;
+export const referenceUrl = (sku: string, angle = 1) => `${REFERENCE_IMAGE_BASE}${sku.trim().toUpperCase()}_${angle}.jpg?`;

@@ -10,6 +10,7 @@ import { TableSkeleton } from "@/components/controls";
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Layers, RefreshCw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
 import { CategoryChips } from "@/components/CategoryChips";
+import { DeleteSku } from "@/components/DeleteSku";
 import { categoryCounts, categoryOf } from "@/lib/skuCategory";
 
 type Tab = "triage" | "assigned";
@@ -84,7 +85,7 @@ export default function TriagePage() {
       sb.from("skus").select("id, sku_code, batch_id, created_at, uploads(file_name)").eq("triaged", false).order("created_at", { ascending: false }).order("sku_code"),
       sb.from("batches").select("*").order("batch_no"),
       sb.from("profiles").select("id, full_name, email").eq("role", "creator"),
-      sb.from("shots").select("id, shot_type, status, created_at, creator_id, profiles:creator_id(full_name, email), skus(sku_code, triaged_at, batches(batch_no, name)), shot_versions(version_no, review_status, assets(object_key))")
+      sb.from("shots").select("id, shot_type, status, created_at, creator_id, profiles:creator_id(full_name, email), skus(id, sku_code, triaged_at, batches(batch_no, name)), shot_versions(version_no, review_status, assets(object_key))")
         .neq("status", "dropped").order("created_at"),
     ]);
     if (a.error) throw a.error;
@@ -171,6 +172,7 @@ export default function TriagePage() {
     if (bulkBatch) p.batch_id = bulkBatch;
     if (bulkCreator) p.creator_id = bulkCreator;
     patch(selected, p);
+    resetBulk();
     const parts = [bulkShoot && (bulkShoot === "both" ? "Mood + Model" : bulkShoot === "mood" ? "Mood" : "Model"),
       bulkBatch && batchLabel(batches.find((b) => b.id === bulkBatch)),
       bulkCreator && cName(creators.find((c) => c.id === bulkCreator))].filter(Boolean);
@@ -218,16 +220,32 @@ export default function TriagePage() {
     } catch (e) { setMsg({ error: (e as Error).message }); }
   }
 
-  async function confirm() {
+  /** A row as it would be after the sticky bar's choices (blank choices leave the row as it is). */
+  const withBulk = (r: Row): Row => ({
+    shoot: bulkShoot ? { mood: bulkShoot !== "model", model: bulkShoot !== "mood" } : r.shoot,
+    batch_id: bulkBatch || r.batch_id,
+    creator_id: bulkCreator || r.creator_id,
+  });
+  const isComplete = (r?: Row) => !!r && (r.shoot.mood || r.shoot.model) && !!r.creator_id;
+  // selected rows that can be confirmed right now, counting what is chosen in the bar
+  const readySel = visible.filter((k) => selected.includes(k.id) && rows[k.id] && isComplete(withBulk(rows[k.id])));
+  function resetBulk() { setBulkShoot(""); setBulkBatch(""); setBulkCreator(""); }
+  // choices never carry over to the next selection, so Confirm can't apply something left from before
+  const nothingSelected = sel.size === 0;
+  useEffect(() => { if (nothingSelected) resetBulk(); }, [nothingSelected]);
+
+  async function confirm(list: any[] = ready, resolve: (r: Row) => Row = (r) => r) {
     setBusy(true); setMsg({});
     try {
-      const items = ready.map((k) => ({
-        sku_id: k.id, batch_id: rows[k.id].batch_id, creator_id: rows[k.id].creator_id,
-        shot_types: (["mood", "model"] as const).filter((t) => rows[k.id].shoot[t]),
-      }));
+      const items = list.map((k) => {
+        const r = resolve(rows[k.id]);
+        return { sku_id: k.id, batch_id: r.batch_id, creator_id: r.creator_id, shot_types: (["mood", "model"] as const).filter((t) => r.shoot[t]) };
+      });
       const n = await rpc<number>("triage_skus", { p_items: items });
-      setMsg({ ok: `Triaged ${n} SKUs. Their batches are now locked.` });
-      setSel(new Set()); await reload();
+      setMsg({ ok: `Triaged ${n} SKU${n === 1 ? "" : "s"}. Their batches are now locked.` });
+      const done = new Set(list.map((k) => k.id));
+      setSel((prev) => new Set([...prev].filter((id) => !done.has(id)))); // unfinished rows stay selected
+      resetBulk(); await reload();
     } catch (e) { setMsg({ error: (e as Error).message }); }
     setBusy(false);
   }
@@ -259,7 +277,7 @@ export default function TriagePage() {
             <option value="new">New batch…</option>
             <option value="rename">Rename batches…</option>
           </Select>
-          <button className={btn} disabled={busy || !ready.length} onClick={confirm}>Confirm {ready.length} ready</button>
+          <button className={selected.length ? btnGhost : btn} disabled={busy || !ready.length} onClick={() => confirm()}>Confirm {ready.length} ready</button>
         </>}
       </PageHeader>
       <Msg error={msg.error ?? loadError} ok={msg.ok} />
@@ -270,7 +288,7 @@ export default function TriagePage() {
       </div>
 
       {tab === "assigned" ? (
-        loading ? <TableSkeleton /> : <AssignedView shots={assigned} />
+        loading ? <TableSkeleton /> : <AssignedView shots={assigned} onDeleted={reload} />
       ) : (<>
       {skus.length > 0 && (<>
         <div className="mb-3"><CategoryChips counts={counts} total={inFilteredCat.length} value={activeCat} onChange={(g) => setFilters({ cat: g })} /></div>
@@ -390,13 +408,22 @@ export default function TriagePage() {
                 {creators.map((c) => <option key={c.id} value={c.id}>{cName(c)}</option>)}
               </Select>
             </label>
-            <button className={btn} disabled={!bulkShoot && !bulkBatch && !bulkCreator} onClick={applyBulk}>Apply to {selected.length}</button>
-            <span className="mx-1 hidden h-6 w-px bg-black/[0.08] sm:block" />
-            <button className={btnGhost} disabled={fetchingPrice} onClick={() => fetchMarketData(selectedCodes)}>
-              <RefreshCw size={14} className={fetchingPrice ? "animate-spin" : ""} /> Fetch price
-            </button>
-            <button className={btnGhost} disabled={busy || !ready.length} onClick={confirm}>Confirm {ready.length} ready</button>
-            <button className={`${btnDanger} ml-auto`} disabled={busy} onClick={() => setDelIds(selected)}><Trash2 size={14} /> Delete</button>
+            {/* second line: destructive on the far left, the main action on the far right */}
+            <div className="flex w-full flex-wrap items-center gap-2 border-t border-black/[0.06] pt-3">
+              <button className={`${btnGhost} !text-red-700 hover:!bg-red-50`} disabled={busy} onClick={() => setDelIds(selected)}><Trash2 size={14} /> Delete</button>
+              <button className={btnGhost} disabled={fetchingPrice} onClick={() => fetchMarketData(selectedCodes)}>
+                <RefreshCw size={14} className={fetchingPrice ? "animate-spin" : ""} /> Fetch price
+              </button>
+              <span className="ml-auto text-xs text-stone-500" aria-live="polite">
+                {readySel.length === selected.length ? "Confirming locks the batch."
+                  : readySel.length === 0 ? "Choose a shoot type and a creator to confirm."
+                  : `${selected.length - readySel.length} still need a shoot type or creator.`}
+              </span>
+              <button className={btnGhost} disabled={!bulkShoot && !bulkBatch && !bulkCreator} onClick={applyBulk} title="Set these on the rows without confirming">Apply only</button>
+              <button className={`${btn} min-w-[10rem] py-2.5`} disabled={busy || !readySel.length} onClick={() => confirm(readySel, withBulk)}>
+                {busy ? "Confirming…" : readySel.length && readySel.length < selected.length ? `Confirm ${readySel.length} of ${selected.length}` : `Confirm ${selected.length} SKU${selected.length === 1 ? "" : "s"}`}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -498,7 +525,7 @@ const STAGES: { key: Stage; label: string; match: (st: string) => boolean }[] = 
 const stageRank = (st: string) => STAGES.findIndex((x) => x.key !== "all" && x.match(st)); // production, review, approved
 
 /** What has been handed out: grouped by creator, with how many days each shot has been with them. */
-function AssignedView({ shots }: { shots: any[] }) {
+function AssignedView({ shots, onDeleted }: { shots: any[]; onDeleted: () => void }) {
   const [cat, setCat] = useState("all");
   const [stage, setStage] = useState<Stage>("all");
   const [creator, setCreator] = useState("all");
@@ -559,7 +586,7 @@ function AssignedView({ shots }: { shots: any[] }) {
               </div>
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-stone-500">
-                  <tr><th className="px-4 py-2 font-medium">SKU</th><th className="font-medium">Preview</th><th className="font-medium">Category</th><th className="font-medium">Shot</th><th className="font-medium">Batch</th><th className="font-medium">Status</th><th className="font-medium">Assigned</th><th className="px-4 text-right font-medium">Time since</th></tr>
+                  <tr><th className="px-4 py-2 font-medium">SKU</th><th className="font-medium">Preview</th><th className="font-medium">Category</th><th className="font-medium">Shot</th><th className="font-medium">Batch</th><th className="font-medium">Status</th><th className="font-medium">Assigned</th><th className="px-4 text-right font-medium">Time since</th><th /></tr>
                 </thead>
                 <tbody>
                   {g.items.map((s: any) => {
@@ -585,6 +612,7 @@ function AssignedView({ shots }: { shots: any[] }) {
                         <td><Badge value={s.status} /></td>
                         <td className="text-stone-500">{new Date(when(s)).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</td>
                         <td className={`px-4 text-right tabular-nums ${tone}`}>{dayLabel(d)}</td>
+                        <td className="pr-2 text-right"><DeleteSku skuId={s.skus.id} code={s.skus.sku_code} onDeleted={onDeleted} /></td>
                       </tr>
                     );
                   })}

@@ -5,6 +5,7 @@ import { useLiveData } from "@/lib/hooks";
 import { batchLabel, Card, Empty, Msg, PageHeader, R2Image } from "@/components/ui";
 import { REJECT_REASONS } from "@/lib/constants";
 import { TableSkeleton } from "@/components/controls";
+import { DeleteSku } from "@/components/DeleteSku";
 import { ArrowUpRight } from "lucide-react";
 import { MessageSquare } from "lucide-react";
 
@@ -15,10 +16,10 @@ const ago = (t: string) => new Date(t).toLocaleString(undefined, { day: "numeric
 export default function SentBackPage() {
   const [rows, setRows] = useState<any[]>([]);
 
-  const { loading, error: loadError } = useLiveData(async () => {
+  const { loading, error: loadError, reload } = useLiveData(async () => {
     const { data, error } = await supabaseBrowser()
       .from("shots")
-      .select("id, shot_type, skus(sku_code, batches(batch_no, name)), creator:creator_id(full_name, email), shot_versions(version_no, review_status, reject_reason, reject_comment, reviewed_at, assets(object_key)), shot_comments(body, created_at, author:author_id(role, full_name, email))")
+      .select("id, shot_type, skus(id, sku_code, batches(batch_no, name)), creator:creator_id(full_name, email), shot_versions(version_no, review_status, reject_reason, reject_comment, reviewed_at, assets(object_key)), shot_comments(body, created_at, author:author_id(role, full_name, email))")
       .eq("status", "in_production");
     if (error) throw error;
     const list = (data ?? [])
@@ -44,7 +45,8 @@ export default function SentBackPage() {
       {loading ? <TableSkeleton /> : !rows.length ? <Empty tone="success" hint="Shots the reviewer sends back appear here.">Nothing is waiting on a creator</Empty> : (
         <div className="stagger space-y-3">
           {rows.map((r) => (
-            <a key={r.id} href={`/shots/${r.id}`} target="_blank" rel="noopener noreferrer" className="block">
+            <div key={r.id} className="flex items-center gap-2">
+            <a href={`/shots/${r.id}`} target="_blank" rel="noopener noreferrer" className="block min-w-0 flex-1">
               <Card className="flex items-center gap-4 transition hover:border-maroon-300">
                 <R2Image objectKey={r.rejected.assets?.object_key} className="h-20 w-20 shrink-0 rounded border border-red-200" />
                 <div className="min-w-0 flex-1 text-sm">
@@ -66,6 +68,8 @@ export default function SentBackPage() {
                 <span className="text-sm text-maroon-700">Open <ArrowUpRight size={14} className="inline" /></span>
               </Card>
             </a>
+            <DeleteSku skuId={r.skus.id} code={r.skus.sku_code} onDeleted={reload} />
+            </div>
           ))}
         </div>
       )}

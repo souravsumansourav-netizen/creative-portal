@@ -6,6 +6,8 @@ import { downloadAsset, invoke, rpc, saveBlob } from "@/lib/api";
 import { useLiveData } from "@/lib/hooks";
 import { Badge, batchLabel, btn, btnGhost, Card, Empty, Msg, PageHeader, R2Image } from "@/components/ui";
 import { RefImage } from "@/components/RefImage";
+import { DeleteSku } from "@/components/DeleteSku";
+import { deliveryName } from "@/lib/fileName";
 import { TableSkeleton } from "@/components/controls";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 
@@ -14,7 +16,7 @@ const approvedKey = (r: any): string | undefined => {
   const vs = [...(r.shots?.shot_versions ?? [])].sort((a: any, b: any) => b.version_no - a.version_no);
   return (vs.find((v: any) => v.review_status === "approved") ?? vs[0])?.assets?.object_key;
 };
-const fileName = (r: any) => `${r.shots.skus.sku_code}_${r.shots.shot_type}.jpg`;
+const fileName = (r: any) => deliveryName(r.shots.skus.sku_code, r.shots.shot_type);
 
 export default function OutputPage({ params }: { params: Promise<{ dest: string }> }) {
   const { dest } = use(params);
@@ -28,7 +30,7 @@ export default function OutputPage({ params }: { params: Promise<{ dest: string 
   const { loading, error: loadError, reload } = useLiveData(async () => {
     const { data, error } = await supabaseBrowser()
       .from("routings")
-      .select("id, status, campaign_name, shots(shot_type, skus(sku_code, batch_id, batches(id, batch_no, name)), shot_versions(version_no, review_status, assets(object_key)))")
+      .select("id, status, campaign_name, shots(shot_type, skus(id, sku_code, batch_id, batches(id, batch_no, name)), shot_versions(version_no, review_status, assets(object_key)))")
       .eq("destination", dest).eq("released", true).order("routed_at");
     if (error) throw error;
     setRoutings(data ?? []);
@@ -91,6 +93,7 @@ export default function OutputPage({ params }: { params: Promise<{ dest: string 
                         <td className="space-x-2 whitespace-nowrap text-right">
                           <button className={btnGhost} disabled={!approvedKey(r)} onClick={() => downloadAsset(approvedKey(r)!, fileName(r))}><Download size={15} /> Download</button>
                           {r.status === "pending" && <button className={btn} onClick={() => markDone([r.id])}>Mark done</button>}
+                          <DeleteSku skuId={r.shots.skus.id} code={r.shots.skus.sku_code} onDeleted={reload} />
                         </td>
                       </tr>
                     ))}
@@ -115,6 +118,7 @@ export default function OutputPage({ params }: { params: Promise<{ dest: string 
                 <span className="text-stone-500">{pi + 1} of {routings.length}</span>
                 <span className="flex-1" />
                 <button className={btn} disabled={!approvedKey(pr)} onClick={() => downloadAsset(approvedKey(pr)!, fileName(pr))}><Download size={15} /> Download</button>
+                <DeleteSku key={pr.shots.skus.id} skuId={pr.shots.skus.id} code={pr.shots.skus.sku_code} label="Delete" onDeleted={() => { setPreview(null); reload(); }} />
                 <button className={btnGhost} disabled={pi <= 0} onClick={() => setPreview(routings[pi - 1].id)}><ChevronLeft size={16} /></button>
                 <button className={btnGhost} disabled={pi >= routings.length - 1} onClick={() => setPreview(routings[pi + 1].id)}><ChevronRight size={16} /></button>
                 <button className={btnGhost} onClick={() => setPreview(null)}><X size={16} /></button>

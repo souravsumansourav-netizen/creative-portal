@@ -1,11 +1,12 @@
 "use client";
 
 /** Single-choice filter chips with live counts. Only categories that actually occur are listed. */
-export function CategoryChips({ counts, total, value, onChange }: {
+export function CategoryChips({ counts, total, value, onChange, label = "Filter by category" }: {
   counts: { group: string; count: number }[];
   total: number;
   value: string;
   onChange: (group: string) => void;
+  label?: string;
 }) {
   const chip = (key: string, label: string, n: number) => {
     const active = value === key;
@@ -23,7 +24,7 @@ export function CategoryChips({ counts, total, value, onChange }: {
   };
 
   return (
-    <div role="group" aria-label="Filter by category" className="flex flex-wrap items-center gap-2">
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
       {chip("all", "All", total)}
       {counts.map((c) => chip(c.group, c.group, c.count))}
     </div>

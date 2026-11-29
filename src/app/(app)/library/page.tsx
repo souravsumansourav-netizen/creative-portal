@@ -5,6 +5,7 @@ import { downloadAsset, openAsset } from "@/lib/api";
 import { useLiveData } from "@/lib/hooks";
 import { Badge, batchLabel, btnGhost, Card, Empty, input, Msg, PageHeader, R2Image } from "@/components/ui";
 import { Select } from "@/components/controls";
+import { DeleteSku } from "@/components/DeleteSku";
 import { TableSkeleton } from "@/components/controls";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 
@@ -19,10 +20,10 @@ export default function LibraryPage() {
   const [type, setType] = useState("");
   const [page, setPage] = useState(0);
 
-  const { loading, error: loadError } = useLiveData(async () => {
+  const { loading, error: loadError, reload } = useLiveData(async () => {
     let query = supabaseBrowser()
       .from("shots")
-      .select("id, shot_type, status, current_version, skus!inner(sku_code, batches(batch_no, name)), profiles:creator_id(full_name, email), shot_versions!inner(id, version_no, review_status, assets(object_key, file_name, size_bytes))", { count: "exact" })
+      .select("id, shot_type, status, current_version, skus!inner(id, sku_code, batches(batch_no, name)), profiles:creator_id(full_name, email), shot_versions!inner(id, version_no, review_status, assets(object_key, file_name, size_bytes))", { count: "exact" })
       .order("created_at", { ascending: false })
       .range(page * PAGE, page * PAGE + PAGE - 1);
     if (q.trim()) query = query.ilike("skus.sku_code", `%${q.trim()}%`);
@@ -75,6 +76,7 @@ export default function LibraryPage() {
                 <div className="mt-2 flex gap-2">
                   <button className={btnGhost} disabled={!key} onClick={() => key && openAsset(key)}>View</button>
                   <button className={btnGhost} disabled={!key} onClick={() => key && downloadAsset(key, `${s.skus.sku_code}_${s.shot_type}_v${v.version_no}.jpg`)}><Download size={15} /> Download</button>
+                  <span className="ml-auto"><DeleteSku skuId={s.skus.id} code={s.skus.sku_code} onDeleted={reload} /></span>
                 </div>
                 {others.length > 0 && (
                   <details className="mt-2 text-xs text-stone-600">

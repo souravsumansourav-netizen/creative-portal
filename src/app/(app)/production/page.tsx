@@ -8,6 +8,7 @@ import { REJECT_REASONS } from "@/lib/constants";
 import { TableSkeleton } from "@/components/controls";
 import { FilePicker, Segmented } from "@/components/controls";
 import { CategoryChips } from "@/components/CategoryChips";
+import { DeleteSku } from "@/components/DeleteSku";
 import { categoryCounts, categoryOf } from "@/lib/skuCategory";
 
 type ShotType = "mood" | "model";
@@ -54,7 +55,7 @@ export default function ProductionPage() {
   const { loading, error: loadError, reload } = useLiveData(async () => {
     const { data, error } = await supabaseBrowser()
       .from("shots")
-      .select("id, shot_type, status, current_version, skus(sku_code, batches(id, batch_no, name)), shot_versions(version_no, review_status, reject_reason, reject_comment, assets(object_key))")
+      .select("id, shot_type, status, current_version, skus(id, sku_code, batches(id, batch_no, name)), shot_versions(version_no, review_status, reject_reason, reject_comment, assets(object_key))")
       .neq("status", "dropped").order("created_at");
     if (error) throw error;
     setShots(data ?? []);
@@ -228,6 +229,7 @@ export default function ProductionPage() {
                       )}
                     </td>
                     <td className="p-2 text-right">
+                      <DeleteSku skuId={s.skus.id} code={s.skus.sku_code} onDeleted={reload} />
                       {s.status === "in_production" && (
                         <label className={`${btn} cursor-pointer ${busy ? "pointer-events-none opacity-40" : ""}`}>
                           {busy === s.id ? "Uploading…" : last ? "Upload new version" : "Upload image"}

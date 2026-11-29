@@ -1,11 +1,14 @@
 "use client";
 import Link from "next/link";
 import { use, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { invoke, postResubmitComment, rpc, uploadToR2 } from "@/lib/api";
 import { useLiveData } from "@/lib/hooks";
 import { Badge, batchLabel, btn, btnDanger, btnGhost, Card, Empty, input, Msg, R2Image } from "@/components/ui";
 import { RefImage } from "@/components/RefImage";
+import { DeleteSku } from "@/components/DeleteSku";
+import { CampaignInput, useCampaignNames } from "@/components/Campaign";
 import { REJECT_REASONS } from "@/lib/constants";
 import { Select } from "@/components/controls";
 import { TableSkeleton } from "@/components/controls";
@@ -20,6 +23,8 @@ const when = (t: string) => new Date(t).toLocaleString(undefined, { day: "numeri
 /** One shot, Jira-style: versions vs the original, a conversation thread, and reply (with or without a new image). */
 export default function ShotPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const router = useRouter();
+  const campaignNames = useCampaignNames();
   const [shot, setShot] = useState<any | null | undefined>(undefined);
   const [comments, setComments] = useState<any[]>([]);
   const [me, setMe] = useState<{ id: string; role: string } | null>(null);
@@ -42,7 +47,7 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
     const [prof, s, c] = await Promise.all([
       sb.from("profiles").select("role").eq("id", user!.id).single(),
       sb.from("shots")
-        .select("id, shot_type, status, current_version, skus(sku_code, batches(batch_no, name)), creator:creator_id(full_name, email), shot_versions(id, version_no, review_status, reject_reason, reject_comment, uploaded_at, reviewed_at, uploader:uploaded_by(full_name, email), reviewer:reviewed_by(full_name, email), assets(object_key, file_name))")
+        .select("id, shot_type, status, current_version, skus(id, sku_code, batches(batch_no, name)), creator:creator_id(full_name, email), shot_versions(id, version_no, review_status, reject_reason, reject_comment, uploaded_at, reviewed_at, uploader:uploaded_by(full_name, email), reviewer:reviewed_by(full_name, email), assets(object_key, file_name))")
         .eq("id", id).maybeSingle(),
       sb.from("shot_comments").select("id, body, created_at, version_id, tag, version_count, author:author_id(id, full_name, email, role)").eq("shot_id", id).order("created_at"),
     ]);
@@ -137,6 +142,7 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
           <Badge value={shot.status} />
           <span>{batchLabel(shot.skus.batches)}</span>
           <span>Creator: {who(shot.creator)}</span>
+          <DeleteSku skuId={shot.skus.id} code={sku} label="Delete" onDeleted={() => router.replace("/review")} />
         </div>
       </div>
       <Msg error={msg.error ?? loadError} ok={msg.ok} />
@@ -182,7 +188,7 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
                   <span className="text-stone-600">Send to:</span>
                   <Segmented value={dest} onChange={(v) => setDest(v)}
               options={[{ value: "pdp" as const, label: "PDP" }, { value: "performance" as const, label: "Performance" }, { value: "both" as const, label: "Both" }]} />
-                  {needsCampaign && <input className={`${input} w-52`} placeholder="Campaign name" value={campaign} onChange={(e) => setCampaign(e.target.value)} />}
+                  {needsCampaign && <CampaignInput up className="w-60" names={campaignNames} value={campaign} onChange={setCampaign} />}
                   <button className={btn} disabled={!dest || (needsCampaign && !campaign.trim())} onClick={approve}>Approve v{sel.version_no}</button>
                 </div>
               )}

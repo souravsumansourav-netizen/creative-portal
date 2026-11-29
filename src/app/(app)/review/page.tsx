@@ -5,33 +5,20 @@ import { supabaseBrowser } from "@/lib/supabase/client";
 import { downloadAsset, openAsset, rpc } from "@/lib/api";
 import { useLiveData } from "@/lib/hooks";
 import { Badge, batchLabel, btn, btnDanger, btnGhost, input, R2Image } from "@/components/ui";
-import { REJECT_REASONS, referenceUrl } from "@/lib/constants";
+import { REJECT_REASONS } from "@/lib/constants";
 import { Select } from "@/components/controls";
 import { TableSkeleton } from "@/components/controls";
 import { Segmented } from "@/components/controls";
-import { ArrowUpRight, BarChart3, Check, ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ArrowUpRight, BarChart3, Check, List, ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import { MessageSquare } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
+import { DeleteSku } from "@/components/DeleteSku";
+import { ReferenceAngles } from "@/components/ReferenceAngles";
+import { ReviewQueue } from "@/components/ReviewQueue";
+import { CampaignInput, useCampaignNames } from "@/components/Campaign";
 import { PipelineStatus, type PipelineShot } from "@/components/PipelineStatus";
 
 const reasonLabel = (v: string) => REJECT_REASONS.find((r) => r.value === v)?.label ?? v;
-
-/** Original catalogue image, hot-linked from the public site (no referrer sent). */
-function ReferenceImage({ sku }: { sku: string }) {
-  const [failed, setFailed] = useState(false);
-  const url = referenceUrl(sku);
-  useEffect(() => setFailed(false), [sku]);
-  if (failed) {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-sm text-stone-500">
-        <p>No original image found for {sku.toUpperCase()}</p>
-        <a href={url} target="_blank" rel="noopener noreferrer" className="underline">Try opening the link</a>
-      </div>
-    );
-  }
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img key={sku} src={url} alt={`Original ${sku}`} referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-full w-full object-contain" />;
-}
 
 function Shell({ children }: { children: React.ReactNode }) {
   return <div className="fixed inset-0 z-50 flex flex-col bg-stone-100">{children}</div>;
@@ -50,11 +37,13 @@ export default function ReviewPage() {
   const [campaign, setCampaign] = useState("");
   const [pipeline, setPipeline] = useState<PipelineShot[]>([]);
   const [showPipeline, setShowPipeline] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const campaignNames = useCampaignNames();
 
   const { loading, error: loadError, reload } = useLiveData(async () => {
     const { data, error } = await supabaseBrowser()
       .from("shots")
-      .select("id, shot_type, current_version, skus(sku_code, batches(batch_no, name)), profiles:creator_id(full_name, email), shot_versions(id, version_no, review_status, reject_reason, reject_comment, uploaded_at, assets(object_key, file_name)), shot_comments(body, created_at, commenter:author_id(full_name, email))")
+      .select("id, shot_type, current_version, skus(id, sku_code, batches(batch_no, name)), profiles:creator_id(full_name, email), shot_versions(id, version_no, review_status, reject_reason, reject_comment, uploaded_at, assets(object_key, file_name)), shot_comments(body, created_at, commenter:author_id(full_name, email))")
       .eq("status", "in_review").order("created_at");
     if (error) throw error;
     setShots(data ?? []);
@@ -148,6 +137,8 @@ export default function ReviewPage() {
         <span className="text-stone-500">{batchLabel(cur.skus.batches)} · by {cur.profiles?.full_name || cur.profiles?.email}</span>
         <div className="ml-auto flex items-center gap-2">
           <button className={btnGhost} onClick={() => setShowPipeline(true)} title="What is still with creators, by category"><BarChart3 size={15} /> Status</button>
+          <button className={btnGhost} onClick={() => setShowQueue(true)} title="All shots waiting for review, by creator"><List size={15} /> Queue</button>
+          <DeleteSku key={cur.skus.id} skuId={cur.skus.id} code={sku} label="Delete" onDeleted={reload} />
           <button className={btnGhost} disabled={idx <= 0} onClick={() => setIdx(idx - 1)}><ChevronLeft size={16} /></button>
           <span>{Math.min(idx, shots.length - 1) + 1} of {shots.length}</span>
           <button className={btnGhost} disabled={idx >= shots.length - 1} onClick={() => setIdx(idx + 1)}><ChevronRight size={16} /></button>
@@ -158,6 +149,11 @@ export default function ReviewPage() {
         <Dialog title="Pipeline status" subtitle="Where every shot is, by category." width="max-w-2xl" onClose={() => setShowPipeline(false)}>
           <PipelineStatus shots={pipeline} />
         </Dialog>
+      )}
+
+      {showQueue && (
+        <ReviewQueue shots={shots} currentId={cur.id} onClose={() => setShowQueue(false)} onDeleted={reload}
+          onPick={(id) => { setIdx(Math.max(0, shots.findIndex((s) => s.id === id))); setShowQueue(false); }} />
       )}
 
       {/* variation tabs: left image changes, original on the right stays */}
@@ -181,13 +177,7 @@ export default function ReviewPage() {
           </div>
           <div className="min-h-0 flex-1 p-2"><R2Image objectKey={v.assets?.object_key} className="h-full w-full" /></div>
         </section>
-        <section className="flex min-h-0 flex-col bg-white">
-          <div className="flex items-center justify-between px-3 py-1 text-xs text-stone-500">
-            <span className="font-medium text-stone-700">Original · tanishq.co.in</span>
-            <a className="underline" href={referenceUrl(sku)} target="_blank" rel="noopener noreferrer">open</a>
-          </div>
-          <div className="min-h-0 flex-1 p-2"><ReferenceImage sku={sku} /></div>
-        </section>
+        <ReferenceAngles key={sku} sku={sku} />
       </main>
 
       {/* action bar */}
@@ -232,7 +222,7 @@ export default function ReviewPage() {
             <Segmented value={dest} onChange={(v) => setDest(v)}
               options={[{ value: "pdp" as const, label: "PDP" }, { value: "performance" as const, label: "Performance" }, { value: "both" as const, label: "Both" }]} />
             {needsCampaign && (
-              <input className={`${input} w-56`} placeholder="Campaign name (required)" value={campaign} onChange={(e) => setCampaign(e.target.value)} />
+              <CampaignInput up className="w-64" names={campaignNames} value={campaign} onChange={setCampaign} />
             )}
             <button className={btn} disabled={!canApprove} title={!dest ? "Choose where it goes first" : needsCampaign && !campaign.trim() ? "Enter the campaign name" : undefined} onClick={approve}>
               {multi ? `Approve Var ${varIdx + 1}` : "Approve"}

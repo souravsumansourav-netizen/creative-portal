@@ -1,5 +1,6 @@
 // batch-download: POST { batch_id, destination: "pdp"|"performance", include_done?: boolean }
-// Streams a ZIP of approved-version images, mood and model in separate folders: mood/{sku_code}.jpg, model/{sku_code}.jpg. Objects are streamed from R2 one at a
+// Streams a ZIP of approved-version images in mood/ and model/ folders, named {SKU}_1.jpg (mood) and {SKU}_2.jpg (model).
+// Objects are streamed from R2 one at a
 // time (ZIP entries are "stored", JPEGs are already compressed), so memory stays ~one chunk regardless of batch size.
 import { Zip, ZipPassThrough } from "npm:fflate@0.8.2";
 import { authenticate, corsHeaders, getObject, HttpError, serve } from "../_shared/common.ts";
@@ -25,9 +26,18 @@ serve(async (req) => {
   const keyByShot = new Map<string, string>();
   for (const v of (versions ?? []) as any[]) if (!keyByShot.has(v.shot_id) && v.assets) keyByShot.set(v.shot_id, v.assets.object_key);
 
+  // SKU in capitals, _1 = mood, _2 = model (same rule as src/lib/fileName.ts). A repeated SKU gets " (2)" so
+  // unzipping never overwrites one image with another.
+  const seen = new Map<string, number>();
   const items = routings
-    // mood/ and model/ folders, each file named {sku_code}.jpg
-    .map((r: any) => ({ key: keyByShot.get(r.shots.id), name: `${r.shots.shot_type}/${r.shots.skus.sku_code}.jpg` }))
+    .map((r: any) => {
+      const base = `${r.shots.shot_type}/${String(r.shots.skus.sku_code).trim().toUpperCase()}_${r.shots.shot_type === "model" ? 2 : 1}`;
+      const key = keyByShot.get(r.shots.id);
+      if (!key) return { key, name: "" };
+      const n = (seen.get(base) ?? 0) + 1;
+      seen.set(base, n);
+      return { key, name: `${base}${n > 1 ? ` (${n})` : ""}.jpg` };
+    })
     .filter((i): i is { key: string; name: string } => !!i.key);
   if (!items.length) throw new HttpError(404, "no approved assets found");
 
