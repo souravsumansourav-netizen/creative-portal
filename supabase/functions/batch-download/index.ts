@@ -1,4 +1,4 @@
-// batch-download: POST { batch_id, destination: "pdp"|"performance", include_done?: boolean }
+// batch-download: POST { batch_id, destination: "pdp"|"performance", include_done?: boolean, shot_type?: "mood"|"model" }
 // Streams a ZIP of approved-version images in mood/ and model/ folders, named {SKU}_1.jpg (mood) and {SKU}_2.jpg (model).
 // Objects are streamed from R2 one at a
 // time (ZIP entries are "stored", JPEGs are already compressed), so memory stays ~one chunk regardless of batch size.
@@ -6,7 +6,7 @@ import { Zip, ZipPassThrough } from "npm:fflate@0.8.2";
 import { authenticate, corsHeaders, getObject, HttpError, serve } from "../_shared/common.ts";
 
 serve(async (req) => {
-  const { batch_id, destination, include_done = true } = await req.json();
+  const { batch_id, destination, include_done = true, shot_type } = await req.json();
   if (destination !== "pdp" && destination !== "performance") throw new HttpError(400, "destination must be pdp or performance");
   const { db } = await authenticate(req, [destination === "pdp" ? "pdp_uploader" : "performance", "approver"]);
 
@@ -14,6 +14,7 @@ serve(async (req) => {
     .select("status, shots!inner(id, shot_type, skus!inner(sku_code, batch_id))")
     .eq("destination", destination).eq("released", true).eq("shots.skus.batch_id", batch_id);
   if (!include_done) q = q.eq("status", "pending");
+  if (shot_type === "mood" || shot_type === "model") q = q.eq("shots.shot_type", shot_type);
   const { data: routings, error } = await q;
   if (error) throw new Error(error.message);
   if (!routings?.length) throw new HttpError(404, "nothing routed to this destination in this batch");

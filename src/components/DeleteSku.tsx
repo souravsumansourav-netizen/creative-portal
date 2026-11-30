@@ -1,32 +1,15 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Trash2 } from "lucide-react";
-import { supabaseBrowser } from "@/lib/supabase/client";
 import { invoke } from "@/lib/api";
+import { useRole } from "@/lib/useRole";
 import { btnDanger, btnGhost } from "@/components/ui";
 import { Dialog } from "@/components/Dialog";
 
-const roleCache = new Map<string, Promise<string>>();
-
 /** Only reviewers (approver) and admins may delete. The server checks this again. */
 export function useCanDelete() {
-  const [can, setCan] = useState(false);
-  useEffect(() => {
-    let live = true;
-    (async () => {
-      const sb = supabaseBrowser();
-      const { data: { session } } = await sb.auth.getSession();
-      const id = session?.user.id;
-      if (!id) return;
-      if (!roleCache.has(id)) {
-        roleCache.set(id, Promise.resolve(sb.from("profiles").select("role").eq("id", id).single()).then((r) => r.data?.role ?? ""));
-      }
-      const role = await roleCache.get(id)!;
-      if (live) setCan(role === "approver" || role === "admin");
-    })();
-    return () => { live = false; };
-  }, []);
-  return can;
+  const role = useRole();
+  return role === "approver" || role === "admin";
 }
 
 /** Trash button + confirmation. Renders nothing for people who are not allowed to delete. */
