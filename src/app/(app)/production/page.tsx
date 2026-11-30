@@ -9,6 +9,7 @@ import { TableSkeleton } from "@/components/controls";
 import { FilePicker, Segmented } from "@/components/controls";
 import { CategoryChips } from "@/components/CategoryChips";
 import { DeleteSku } from "@/components/DeleteSku";
+import { CompareViewer } from "@/components/CompareViewer";
 import { categoryCounts, categoryOf } from "@/lib/skuCategory";
 
 type ShotType = "mood" | "model";
@@ -51,6 +52,8 @@ export default function ProductionPage() {
   const [msg, setMsg] = useState<{ error?: string; ok?: string }>({});
   const [errors, setErrors] = useState<FileError[]>([]);
   const [bulkFiles, setBulkFiles] = useState<File[]>([]);
+  // upload vs original viewer: which shots to walk through, and where to start
+  const [compare, setCompare] = useState<{ ids: string[]; start: string; uploaded: boolean } | null>(null);
 
   const { loading, error: loadError, reload } = useLiveData(async () => {
     const { data, error } = await supabaseBrowser()
@@ -79,7 +82,13 @@ export default function ProductionPage() {
       setErrors(r.errors ?? []);
       setBulkFiles([]);
       if (!variations) setFilter("review");
-      reload();
+      // which shots just got an image: the one chosen, or (bulk) the accepted files matched to their SKU as the server does
+      const rejectedFiles = new Set((r.errors ?? []).map((e: FileError) => e.file));
+      const names = new Set(files.filter((f) => !rejectedFiles.has(f.name)).map((f) => f.name.replace(/\.jpe?g$/i, "").trim().toLowerCase()));
+      const ids: string[] = shotId ? [shotId]
+        : shots.filter((s) => s.shot_type === shotType && s.status === "in_production" && names.has(s.skus.sku_code.trim().toLowerCase())).map((s) => s.id);
+      await reload(); // so the viewer has the new images
+      if (ids.length) setCompare({ ids, start: ids[0], uploaded: true });
     } catch (e) {
       setMsg({ error: (e as Error).message });
       setErrors((e as any).errors ?? []);
@@ -199,9 +208,14 @@ export default function ProductionPage() {
                     </td>
                     <td className="py-2">
                       {shown?.assets ? (
-                        <a href={`/shots/${s.id}`} target="_blank" rel="noopener noreferrer" title="Open details" className="block w-fit overflow-hidden rounded border border-stone-200">
-                          <R2Image objectKey={shown.assets.object_key} className="h-16 w-16 bg-stone-100" />
-                        </a>
+                        <button type="button" title="Compare with the original"
+                          onClick={() => setCompare({ ids: rows.filter((x) => x.shot_versions.some((v: any) => v.assets)).map((x) => x.id), start: s.id, uploaded: false })}
+                          className="group block w-fit text-center">
+                          <span className="block w-fit overflow-hidden rounded border border-stone-200">
+                            <R2Image objectKey={shown.assets.object_key} className="h-16 w-16 bg-stone-100" />
+                          </span>
+                          <span className="mt-0.5 block text-xs font-medium text-maroon-700 group-hover:underline">Compare</span>
+                        </button>
                       ) : <span className="text-stone-400">—</span>}
                     </td>
                     <td>
@@ -246,6 +260,11 @@ export default function ProductionPage() {
         </Card>
       )}
       </>)}
+
+      {compare && (
+        <CompareViewer startId={compare.start} justUploaded={compare.uploaded} onClose={() => setCompare(null)}
+          shots={compare.ids.map((id) => shots.find((s) => s.id === id)).filter((s) => s && s.shot_versions.some((v: any) => v.assets))} />
+      )}
     </>
   );
 }
