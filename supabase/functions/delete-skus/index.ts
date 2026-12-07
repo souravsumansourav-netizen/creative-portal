@@ -28,8 +28,10 @@ serve(async (req) => {
   for (const c of chunks(skuIds)) shotIds.push(...must(await db.from("shots").select("id").in("sku_id", c)).map((s: { id: string }) => s.id));
   const assetIds = new Set<string>();
   for (const c of chunks(shotIds)) {
-    for (const v of must(await db.from("shot_versions").select("asset_id").in("shot_id", c).not("asset_id", "is", null))) {
-      assetIds.add((v as { asset_id: string }).asset_id);
+    for (const v of must(await db.from("shot_versions").select("asset_id, version_references(asset_id)").in("shot_id", c))) {
+      const row = v as { asset_id: string | null; version_references: unknown };
+      if (row.asset_id) assetIds.add(row.asset_id);
+      for (const r of [row.version_references].flat() as ({ asset_id: string } | null)[]) if (r) assetIds.add(r.asset_id); // reviewer attachments
     }
   }
   const assets: { id: string; object_key: string }[] = [];

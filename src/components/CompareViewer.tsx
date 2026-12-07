@@ -3,17 +3,25 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Badge, btnGhost, R2Image } from "@/components/ui";
 import { ReferenceAngles } from "@/components/ReferenceAngles";
+import { latestReference } from "@/components/ReferenceImage";
+import { DeleteUpload } from "@/components/DeleteUpload";
+import { Segmented } from "@/components/controls";
 
 /** Full-screen "my upload vs the original", walking through a list of shots. */
-export function CompareViewer({ shots, startId, justUploaded = false, onClose }: {
+export function CompareViewer({ shots, startId, justUploaded = false, initialRight = "original", canDelete = false, onDeleted, onClose }: {
   /** Shots that have at least one uploaded image, in the order to step through. */
   shots: any[];
   startId: string;
   justUploaded?: boolean;
+  initialRight?: "original" | "reference";
+  canDelete?: boolean;
+  /** Called after an upload was deleted, with whether the shot has any image left. */
+  onDeleted?: (shotId: string, hasImages: boolean) => void | Promise<void>;
   onClose: () => void;
 }) {
   const [id, setId] = useState(startId);
   const [ver, setVer] = useState<number | null>(null); // null = newest
+  const [right, setRight] = useState(initialRight);
   const found = shots.findIndex((s) => s.id === id);
   const i = found < 0 ? 0 : found;
   const shot = shots[i];
@@ -36,6 +44,8 @@ export function CompareViewer({ shots, startId, justUploaded = false, onClose }:
   const versions = shot.shot_versions.filter((v: any) => v.assets).sort((a: any, b: any) => b.version_no - a.version_no);
   const current = versions.find((v: any) => v.version_no === ver) ?? versions[0];
   const sku: string = shot.skus.sku_code;
+  const reference = latestReference(shot);
+  const showRef = right === "reference" && !!reference;
 
   return (
     <div role="dialog" aria-modal="true" aria-label={`Compare ${sku}`} className="anim-fade fixed inset-0 z-50 flex flex-col bg-stone-100">
@@ -65,8 +75,27 @@ export function CompareViewer({ shots, startId, justUploaded = false, onClose }:
             ))}
           </div>
           <div className="min-h-0 flex-1 p-2"><R2Image objectKey={current?.assets?.object_key} className="h-full w-full" /></div>
+          {canDelete && current?.review_status === "pending" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] px-3 py-2">
+              <span className="text-xs text-stone-500">Wrong image? Delete it and upload again.</span>
+              <DeleteUpload key={current.id} versionId={current.id} versionNo={current.version_no}
+                onDeleted={async () => { setVer(null); await onDeleted?.(shot.id, versions.length > 1); }} />
+            </div>
+          )}
         </section>
-        <ReferenceAngles key={sku} sku={sku} />
+        <div className="flex min-h-0 flex-col bg-white">
+          {reference && (
+            <div className="flex justify-center px-3 py-1.5">
+              <Segmented value={showRef ? "reference" : "original"} onChange={(v) => setRight(v)}
+                options={[{ value: "original" as const, label: "Original" }, { value: "reference" as const, label: "Reviewer's reference" }]} />
+            </div>
+          )}
+          <div key={showRef ? "reference" : "original"} className="anim-fade grid min-h-0 flex-1">
+            {showRef ? (
+              <div className="min-h-0 p-2"><R2Image objectKey={reference!.key} className="h-full w-full" /></div>
+            ) : <ReferenceAngles key={sku} sku={sku} />}
+          </div>
+        </div>
       </main>
     </div>
   );

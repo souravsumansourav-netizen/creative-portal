@@ -7,6 +7,8 @@ import { invoke, postResubmitComment, rpc, uploadToR2 } from "@/lib/api";
 import { useLiveData } from "@/lib/hooks";
 import { Badge, batchLabel, btn, btnDanger, btnGhost, Card, Empty, input, Msg, R2Image } from "@/components/ui";
 import { RefImage } from "@/components/RefImage";
+import { AttachReference, decideWithReference, referenceOf } from "@/components/ReferenceImage";
+import { DeleteUpload } from "@/components/DeleteUpload";
 import { DeleteSku } from "@/components/DeleteSku";
 import { CampaignInput, useCampaignNames } from "@/components/Campaign";
 import { REJECT_REASONS } from "@/lib/constants";
@@ -40,6 +42,8 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
   const [rejectText, setRejectText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<string[]>([]);
+  const [refFile, setRefFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const { loading, error: loadError, reload } = useLiveData(async () => {
     const sb = supabaseBrowser();
@@ -47,7 +51,7 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
     const [prof, s, c] = await Promise.all([
       sb.from("profiles").select("role").eq("id", user!.id).single(),
       sb.from("shots")
-        .select("id, shot_type, status, current_version, skus(id, sku_code, batches(batch_no, name)), creator:creator_id(full_name, email), shot_versions(id, version_no, review_status, reject_reason, reject_comment, uploaded_at, reviewed_at, uploader:uploaded_by(full_name, email), reviewer:reviewed_by(full_name, email), assets(object_key, file_name))")
+        .select("id, shot_type, status, current_version, skus(id, sku_code, batches(batch_no, name)), creator:creator_id(full_name, email), shot_versions(id, version_no, review_status, reject_reason, reject_comment, uploaded_at, reviewed_at, uploader:uploaded_by(full_name, email), reviewer:reviewed_by(full_name, email), assets(object_key, file_name), version_references(assets(object_key)))")
         .eq("id", id).maybeSingle(),
       sb.from("shot_comments").select("id, body, created_at, version_id, tag, version_count, author:author_id(id, full_name, email, role)").eq("shot_id", id).order("created_at"),
     ]);
@@ -114,18 +118,24 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
   }
 
   async function approve() {
-    setMsg({});
+    setMsg({}); setSaving(true);
     try {
-      await rpc("approve_shot", { p_version_id: sel.id, p_destinations: dest === "both" ? ["pdp", "performance"] : [dest], p_campaign: needsCampaign ? campaign.trim() : null });
-      setMsg({ ok: "Approved." }); reload();
+      const args = { p_version_id: sel.id, p_destinations: dest === "both" ? ["pdp", "performance"] : [dest], p_campaign: needsCampaign ? campaign.trim() : null };
+      if (refFile) await decideWithReference(refFile, { ...args, p_approve: true });
+      else await rpc("approve_shot", args);
+      setRefFile(null); setMsg({ ok: "Approved." }); reload();
     } catch (e) { setMsg({ error: (e as Error).message }); }
+    setSaving(false);
   }
   async function reject() {
-    setMsg({});
+    setMsg({}); setSaving(true);
     try {
-      await rpc("review_shot", { p_version_id: sel.id, p_approve: false, p_reason: reason, p_comment: rejectText || null });
-      setRejecting(false); setRejectText(""); setMsg({ ok: "Rejected and sent back." }); reload();
+      const args = { p_version_id: sel.id, p_approve: false, p_reason: reason, p_comment: rejectText || null };
+      if (refFile) await decideWithReference(refFile, args);
+      else await rpc("review_shot", args);
+      setRefFile(null); setRejecting(false); setRejectText(""); setMsg({ ok: "Rejected and sent back." }); reload();
     } catch (e) { setMsg({ error: (e as Error).message }); }
+    setSaving(false);
   }
 
   const dot: Record<string, string> = { approved: "bg-apple-green", rejected: "bg-apple-red", pending: "bg-apple-orange" };
@@ -170,6 +180,18 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
             </div>
           </div>
 
+          {referenceOf(sel) && (
+            <div className="anim-fade mt-3 rounded-xl bg-blue-50 p-3">
+              <p className="mb-2 text-xs font-medium text-blue-800">Reviewer&apos;s reference for v{sel.version_no}</p>
+              <R2Image objectKey={referenceOf(sel)} className="h-[40vh] w-full" />
+            </div>
+          )}
+          {sel?.review_status === "pending" && (me?.role === "creator" || me?.role === "admin") && (
+            <div className="mt-3 flex justify-end">
+              <DeleteUpload key={sel.id} versionId={sel.id} versionNo={sel.version_no} onDeleted={() => { setVer(null); reload(); }} />
+            </div>
+          )}
+
           {canReview && (
             <div className="mt-4 border-t border-black/[0.05] pt-4 text-sm">
               {rejecting ? (
@@ -178,18 +200,20 @@ export default function ShotPage({ params }: { params: Promise<{ id: string }> }
                     {REJECT_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                   </Select>
                   <input className={`${input} min-w-[14rem] flex-1`} placeholder={`Feedback on v${sel.version_no}`} value={rejectText} onChange={(e) => setRejectText(e.target.value)} />
-                  <button className={btnDanger} onClick={reject}>Reject v{sel.version_no}</button>
+                  <AttachReference file={refFile} onFile={setRefFile} disabled={saving} />
+                  <button className={btnDanger} disabled={saving} onClick={reject}>Reject v{sel.version_no}</button>
                   <button className={btnGhost} onClick={() => setRejecting(false)}>Cancel</button>
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
                   <button className={btnGhost} onClick={() => setRejecting(true)}>Reject v{sel.version_no}…</button>
+                  <AttachReference file={refFile} onFile={setRefFile} disabled={saving} />
                   <span className="flex-1" />
                   <span className="text-stone-600">Send to:</span>
                   <Segmented value={dest} onChange={(v) => setDest(v)}
               options={[{ value: "pdp" as const, label: "PDP" }, { value: "performance" as const, label: "Performance" }, { value: "both" as const, label: "Both" }]} />
                   {needsCampaign && <CampaignInput up className="w-60" names={campaignNames} value={campaign} onChange={setCampaign} />}
-                  <button className={btn} disabled={!dest || (needsCampaign && !campaign.trim())} onClick={approve}>Approve v{sel.version_no}</button>
+                  <button className={btn} disabled={saving || !dest || (needsCampaign && !campaign.trim())} onClick={approve}>Approve v{sel.version_no}</button>
                 </div>
               )}
             </div>

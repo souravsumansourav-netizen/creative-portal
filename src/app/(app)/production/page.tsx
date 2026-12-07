@@ -10,6 +10,8 @@ import { FilePicker, Segmented } from "@/components/controls";
 import { CategoryChips } from "@/components/CategoryChips";
 import { DeleteSku } from "@/components/DeleteSku";
 import { CompareViewer } from "@/components/CompareViewer";
+import { RedoCard } from "@/components/RedoCard";
+import { referenceOf } from "@/components/ReferenceImage";
 import { categoryCounts, categoryOf } from "@/lib/skuCategory";
 
 type ShotType = "mood" | "model";
@@ -53,12 +55,12 @@ export default function ProductionPage() {
   const [errors, setErrors] = useState<FileError[]>([]);
   const [bulkFiles, setBulkFiles] = useState<File[]>([]);
   // upload vs original viewer: which shots to walk through, and where to start
-  const [compare, setCompare] = useState<{ ids: string[]; start: string; uploaded: boolean } | null>(null);
+  const [compare, setCompare] = useState<{ ids: string[]; start: string; uploaded: boolean; right?: "original" | "reference" } | null>(null);
 
   const { loading, error: loadError, reload } = useLiveData(async () => {
     const { data, error } = await supabaseBrowser()
       .from("shots")
-      .select("id, shot_type, status, current_version, skus(id, sku_code, batches(id, batch_no, name)), shot_versions(version_no, review_status, reject_reason, reject_comment, assets(object_key))")
+      .select("id, shot_type, status, current_version, skus(id, sku_code, batches(id, batch_no, name)), shot_versions(id, version_no, review_status, reject_reason, reject_comment, assets(object_key), version_references(assets(object_key)))")
       .neq("status", "dropped").order("created_at");
     if (error) throw error;
     setShots(data ?? []);
@@ -114,6 +116,10 @@ export default function ProductionPage() {
     .sort((a, b) => (isTodo ? Number(isRedo(b)) - Number(isRedo(a)) : 0));
   const count = (t: ShotType, f: Filter) => shots.filter((s) => s.shot_type === t && FILTERS.find((x) => x.key === f)!.match(s.status)).length;
   const theme = THEME[shotTab];
+  // sent-back shots get their own cards; everything else stays in the table
+  const redoRows = isTodo ? rows.filter(isRedo) : [];
+  const tableRows = isTodo ? rows.filter((s) => !isRedo(s)) : rows;
+  const withImage = (list: any[]) => list.filter((x) => x.shot_versions.some((v: any) => v.assets)).map((x) => x.id);
 
   return (
     <>
@@ -182,14 +188,28 @@ export default function ProductionPage() {
         <div className="mb-3"><CategoryChips counts={catCounts} total={kindRows.length} value={activeCat} onChange={setCat} /></div>
       )}
 
-      {loading ? <TableSkeleton /> : !rows.length ? <Empty hint="Try another filter above.">Nothing here</Empty> : (
+      {redoRows.length > 0 && (
+        <section className="mb-6" aria-label="Sent back for redo">
+          <h2 className="mb-2 text-sm font-semibold text-stone-800">Sent back · fix these first <span className="tabular-nums text-stone-400">{redoRows.length}</span></h2>
+          <div className="stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {redoRows.map((s) => (
+              <RedoCard key={s.id} shot={s} busy={!!busy} uploading={busy === s.id}
+                onUpload={(f) => send([f], s.shot_type, s.id)}
+                onCompare={(right) => setCompare({ ids: withImage(redoRows), start: s.id, uploaded: false, right })} />
+            ))}
+          </div>
+        </section>
+      )}
+      {redoRows.length > 0 && tableRows.length > 0 && <h2 className="mb-2 text-sm font-semibold text-stone-800">New <span className="tabular-nums text-stone-400">{tableRows.length}</span></h2>}
+
+      {loading ? <TableSkeleton /> : !rows.length ? <Empty hint="Try another filter above.">Nothing here</Empty> : !tableRows.length ? null : (
         <Card className="overflow-x-auto p-0">
           <table className="w-full text-sm">
             <thead className="bg-black/[0.025] text-left text-stone-500">
               <tr><th className="p-2">Batch</th><th>SKU</th><th>Category</th><th>Preview</th><th>Status</th><th>Ver.</th><th>Latest feedback</th><th /></tr>
             </thead>
             <tbody>
-              {rows.map((s) => {
+              {tableRows.map((s) => {
                 const last = [...s.shot_versions].sort((a: any, b: any) => b.version_no - a.version_no)[0];
                 // images the reviewer sent back, newest first (the "not selected" ones are not feedback)
                 // what to show as the preview: the approved image, else the latest upload
@@ -209,12 +229,12 @@ export default function ProductionPage() {
                     <td className="py-2">
                       {shown?.assets ? (
                         <button type="button" title="Compare with the original"
-                          onClick={() => setCompare({ ids: rows.filter((x) => x.shot_versions.some((v: any) => v.assets)).map((x) => x.id), start: s.id, uploaded: false })}
+                          onClick={() => setCompare({ ids: withImage(tableRows), start: s.id, uploaded: false })}
                           className="group block w-fit text-center">
                           <span className="block w-fit overflow-hidden rounded border border-stone-200">
                             <R2Image objectKey={shown.assets.object_key} className="h-16 w-16 bg-stone-100" />
                           </span>
-                          <span className="mt-0.5 block text-xs font-medium text-maroon-700 group-hover:underline">Compare</span>
+                          <span className="mt-0.5 block text-xs font-medium text-maroon-700 group-hover:underline">{shown.review_status === "pending" ? "View · delete" : "Compare"}</span>
                         </button>
                       ) : <span className="text-stone-400">—</span>}
                     </td>
@@ -228,6 +248,12 @@ export default function ProductionPage() {
                     </td>
                     <td>{s.current_version || "—"}</td>
                     <td className="py-2">
+                      {s.shot_versions.some((v: any) => referenceOf(v)) && (
+                        <button type="button" className="mb-1.5 block text-xs font-medium text-blue-700 hover:underline"
+                          onClick={() => setCompare({ ids: withImage(tableRows), start: s.id, uploaded: false, right: "reference" })}>
+                          View reviewer&apos;s reference
+                        </button>
+                      )}
                       {rejected.length > 0 && (
                         <ul className="space-y-1.5">
                           {rejected.map((r: any) => (
@@ -262,7 +288,12 @@ export default function ProductionPage() {
       </>)}
 
       {compare && (
-        <CompareViewer startId={compare.start} justUploaded={compare.uploaded} onClose={() => setCompare(null)}
+        <CompareViewer startId={compare.start} justUploaded={compare.uploaded} initialRight={compare.right} canDelete onClose={() => setCompare(null)}
+          onDeleted={async (_id, hasImages) => {
+            await reload();
+            setMsg({ ok: "Image deleted." });
+            if (!hasImages) { setCompare(null); setFilter("todo"); }
+          }}
           shots={compare.ids.map((id) => shots.find((s) => s.id === id)).filter((s) => s && s.shot_versions.some((v: any) => v.assets))} />
       )}
     </>

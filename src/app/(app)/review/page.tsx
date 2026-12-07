@@ -12,6 +12,7 @@ import { Segmented } from "@/components/controls";
 import { ArrowUpRight, BarChart3, Check, List, ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import { MessageSquare } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
+import { AttachReference, decideWithReference } from "@/components/ReferenceImage";
 import { DeleteSku } from "@/components/DeleteSku";
 import { ReferenceAngles } from "@/components/ReferenceAngles";
 import { ReviewQueue } from "@/components/ReviewQueue";
@@ -39,6 +40,8 @@ export default function ReviewPage() {
   const [showPipeline, setShowPipeline] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const campaignNames = useCampaignNames();
+  const [refFile, setRefFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const { loading, error: loadError, reload } = useLiveData(async () => {
     const { data, error } = await supabaseBrowser()
@@ -68,6 +71,8 @@ export default function ReviewPage() {
 
   // reset per-shot UI when the shot on screen changes
   useEffect(() => { setVarIdx(0); setRejecting(false); setComment(""); setMsg(null); setDest(""); }, [cur?.id]);
+  // an attachment belongs to one image only
+  useEffect(() => { setRefFile(null); }, [v?.id]);
 
   // ← / → move between shots (ignored while typing)
   useEffect(() => {
@@ -86,23 +91,29 @@ export default function ReviewPage() {
 
   // approve + plan where it goes (PDP / performance / both); released later from the Routing page
   async function approve() {
-    setMsg(null);
+    setMsg(null); setSaving(true);
     try {
-      await rpc("approve_shot", {
+      const args = {
         p_version_id: v.id,
         p_destinations: dest === "both" ? ["pdp", "performance"] : [dest],
         p_campaign: needsCampaign ? campaign.trim() : null,
-      });
-      reload();
+      };
+      if (refFile) await decideWithReference(refFile, { ...args, p_approve: true });
+      else await rpc("approve_shot", args);
+      setRefFile(null); reload();
     } catch (e) { setMsg((e as Error).message); }
+    setSaving(false);
   }
   // Rejects only the variation on screen. The shot returns to the creator once no variation is left pending.
   async function rejectCurrent() {
-    setMsg(null);
+    setMsg(null); setSaving(true);
     try {
-      await rpc("review_shot", { p_version_id: v.id, p_approve: false, p_reason: reason, p_comment: comment || null });
-      setRejecting(false); setComment(""); reload();
+      const args = { p_version_id: v.id, p_approve: false, p_reason: reason, p_comment: comment || null };
+      if (refFile) await decideWithReference(refFile, args);
+      else await rpc("review_shot", args);
+      setRejecting(false); setComment(""); setRefFile(null); reload();
     } catch (e) { setMsg((e as Error).message); }
+    setSaving(false);
   }
 
   if (loading) return <Shell><div className="m-auto w-80 max-w-full"><TableSkeleton rows={3} /></div></Shell>;
@@ -209,7 +220,8 @@ export default function ReviewPage() {
               {REJECT_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </Select>
             <input className={`${input} min-w-[16rem] flex-1`} placeholder={multi ? `Feedback on Var ${varIdx + 1}` : "Feedback for the creator"} value={comment} onChange={(e) => setComment(e.target.value)} />
-            <button className={btnDanger} onClick={rejectCurrent}>{multi ? `Reject Var ${varIdx + 1}` : "Reject & send back"}</button>
+            <AttachReference file={refFile} onFile={setRefFile} disabled={saving} />
+            <button className={btnDanger} disabled={saving} onClick={rejectCurrent}>{multi ? `Reject Var ${varIdx + 1}` : "Reject & send back"}</button>
             <button className={btnGhost} onClick={() => setRejecting(false)}>Cancel</button>
           </div>
         ) : (
@@ -217,6 +229,7 @@ export default function ReviewPage() {
             <button className={btnGhost} disabled={!v.assets}
               onClick={() => v.assets && downloadAsset(v.assets.object_key, `${sku}_${cur.shot_type}_v${v.version_no}.jpg`)}><Download size={15} /> Download</button>
             <button className={btnGhost} onClick={() => setRejecting(true)}>{multi ? `Reject Var ${varIdx + 1} / feedback…` : "Reject / feedback…"}</button>
+            <AttachReference file={refFile} onFile={setRefFile} disabled={saving} />
             <span className="flex-1" />
             <span className="text-stone-600">Send to:</span>
             <Segmented value={dest} onChange={(v) => setDest(v)}
@@ -224,7 +237,7 @@ export default function ReviewPage() {
             {needsCampaign && (
               <CampaignInput up className="w-64" names={campaignNames} value={campaign} onChange={setCampaign} />
             )}
-            <button className={btn} disabled={!canApprove} title={!dest ? "Choose where it goes first" : needsCampaign && !campaign.trim() ? "Enter the campaign name" : undefined} onClick={approve}>
+            <button className={btn} disabled={!canApprove || saving} title={!dest ? "Choose where it goes first" : needsCampaign && !campaign.trim() ? "Enter the campaign name" : undefined} onClick={approve}>
               {multi ? `Approve Var ${varIdx + 1}` : "Approve"}
             </button>
           </div>

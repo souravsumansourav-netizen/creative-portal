@@ -10,7 +10,8 @@ serve(async (req) => {
 
   if (action === "put") {
     const allowedIntel = key.startsWith("intelligence/") && (role === "admin" || role === "approver" || role === "uploader");
-    if (!key.startsWith(`staging/${user.id}/`) && !allowedIntel) {
+    const allowedRef = key.startsWith(`feedback/${user.id}/`) && (role === "admin" || role === "approver");
+    if (!key.startsWith(`staging/${user.id}/`) && !allowedIntel && !allowedRef) {
       throw new HttpError(403, "uploads must go under your staging prefix");
     }
     return json({ ok: true, url: await presignPut(key, contentType || "image/jpeg") });

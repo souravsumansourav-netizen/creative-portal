@@ -23,8 +23,8 @@ serve(async (req) => {
     const { data: shots } = await db.from("shots").select("id").in("sku_id", skuIds);
     const shotIds = (shots ?? []).map((s) => s.id);
     if (shotIds.length) {
-      const { data: versions } = await db.from("shot_versions").select("asset_id").in("shot_id", shotIds).not("asset_id", "is", null);
-      const assetIds = [...new Set((versions ?? []).map((v) => v.asset_id as string))];
+      const { data: versions } = await db.from("shot_versions").select("asset_id, version_references(asset_id)").in("shot_id", shotIds);
+      const assetIds = [...new Set((versions ?? []).flatMap((v: any) => [v.asset_id, ...[v.version_references].flat().map((r: any) => r?.asset_id)]).filter(Boolean) as string[])];
       if (assetIds.length) {
         const { data } = await db.from("assets").select("id, object_key").in("id", assetIds);
         assets = data ?? [];

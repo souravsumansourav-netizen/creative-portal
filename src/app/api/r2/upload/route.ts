@@ -13,7 +13,7 @@ export async function POST(req: Request) {
   if (!auth) return NextResponse.json({ error: "not signed in" }, { status: 401 });
 
   const key = new URL(req.url).searchParams.get("key") ?? "";
-  const allowed = key.startsWith(`staging/${auth.user.id}/`) || key.startsWith("intelligence/");
+  const allowed = key.startsWith(`staging/${auth.user.id}/`) || key.startsWith(`feedback/${auth.user.id}/`) || key.startsWith("intelligence/");
   if (!allowed || key.includes("..")) {
     return NextResponse.json({ error: "uploads must go under your staging or intelligence prefix" }, { status: 403 });
   }
