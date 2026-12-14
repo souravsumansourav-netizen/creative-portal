@@ -7,9 +7,9 @@ const ANGLES = [1, 2, 3];
 
 /** The catalogue photos of a SKU (_1, _2, _3) with arrows. Angles the catalogue doesn't have are left out.
  *  Mount with key={sku} so the state starts fresh for each product. */
-export function ReferenceAngles({ sku }: { sku: string }) {
+export function ReferenceAngles({ sku, initialAngle = 1, title = "Original · tanishq.co.in" }: { sku: string; initialAngle?: number; title?: string }) {
   const [missing, setMissing] = useState<number[]>([]);
-  const [angle, setAngle] = useState(1);
+  const [angle, setAngle] = useState(initialAngle);
   const drop = (n: number) => setMissing((m) => (m.includes(n) ? m : [...m, n]));
 
   // fetch all angles up front: switching is instant, and missing ones drop out before they are clicked
@@ -31,7 +31,7 @@ export function ReferenceAngles({ sku }: { sku: string }) {
   return (
     <section className="flex min-h-0 flex-col bg-white">
       <div className="flex items-center justify-between px-3 py-1 text-xs text-stone-500">
-        <span className="font-medium text-stone-700">Original · tanishq.co.in{list.length > 1 ? ` · photo ${i + 1} of ${list.length}` : ""}</span>
+        <span className="font-medium text-stone-700">{title}{list.length > 1 ? ` · photo ${i + 1} of ${list.length}` : ""}</span>
         <a className="underline" href={referenceUrl(sku, current ?? 1)} target="_blank" rel="noopener noreferrer">open</a>
       </div>
       <div className="relative min-h-0 flex-1 p-2">
