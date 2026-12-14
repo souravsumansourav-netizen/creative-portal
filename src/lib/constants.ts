@@ -52,4 +52,7 @@ export const formatBytes = (n: number) =>
 export const REFERENCE_IMAGE_BASE =
   process.env.NEXT_PUBLIC_REFERENCE_IMAGE_BASE ??
   "https://www.tanishq.co.in/dw/image/v2/BKCK_PRD/on/demandware.static/-/Sites-Tanishq-product-catalog/default/dwf82e38ca/images/hi-res/";
-export const referenceUrl = (sku: string, angle = 1) => `${REFERENCE_IMAGE_BASE}${sku.trim().toUpperCase()}_${angle}.jpg?`;
+// `bust` adds a throwaway query value. The live site tells browsers to keep these photos for 30 days (and a "not found" for
+// 5 minutes), so without it a replaced photo keeps showing the old one. Use it where the latest photo matters.
+export const referenceUrl = (sku: string, angle = 1, bust?: number) =>
+  `${REFERENCE_IMAGE_BASE}${sku.trim().toUpperCase()}_${angle}.jpg?${bust ? `cb=${bust}` : ""}`;

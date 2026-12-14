@@ -7,7 +7,8 @@ const ANGLES = [1, 2, 3];
 
 /** The catalogue photos of a SKU (_1, _2, _3) with arrows. Angles the catalogue doesn't have are left out.
  *  Mount with key={sku} so the state starts fresh for each product. */
-export function ReferenceAngles({ sku, initialAngle = 1, title = "Original · tanishq.co.in" }: { sku: string; initialAngle?: number; title?: string }) {
+export function ReferenceAngles({ sku, initialAngle = 1, title = "Original · tanishq.co.in", fresh = false }: { sku: string; initialAngle?: number; title?: string; fresh?: boolean }) {
+  const [stamp] = useState(() => (fresh ? Date.now() : undefined)); // one value per opening, so the photos are fetched anew each time
   const [missing, setMissing] = useState<number[]>([]);
   const [angle, setAngle] = useState(initialAngle);
   const drop = (n: number) => setMissing((m) => (m.includes(n) ? m : [...m, n]));
@@ -18,9 +19,9 @@ export function ReferenceAngles({ sku, initialAngle = 1, title = "Original · ta
       const im = new Image();
       im.referrerPolicy = "no-referrer";
       im.onerror = () => drop(n);
-      im.src = referenceUrl(sku, n);
+      im.src = referenceUrl(sku, n, stamp);
     });
-  }, [sku]);
+  }, [sku, stamp]);
 
   const list = ANGLES.filter((n) => !missing.includes(n));
   const current = list.includes(angle) ? angle : list[0];
@@ -32,17 +33,17 @@ export function ReferenceAngles({ sku, initialAngle = 1, title = "Original · ta
     <section className="flex min-h-0 flex-col bg-white">
       <div className="flex items-center justify-between px-3 py-1 text-xs text-stone-500">
         <span className="font-medium text-stone-700">{title}{list.length > 1 ? ` · photo ${i + 1} of ${list.length}` : ""}</span>
-        <a className="underline" href={referenceUrl(sku, current ?? 1)} target="_blank" rel="noopener noreferrer">open</a>
+        <a className="underline" href={referenceUrl(sku, current ?? 1, stamp)} target="_blank" rel="noopener noreferrer">open</a>
       </div>
       <div className="relative min-h-0 flex-1 p-2">
         {current === undefined ? (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-sm text-stone-500">
             <p>No original image found for {sku.toUpperCase()}</p>
-            <a href={referenceUrl(sku)} target="_blank" rel="noopener noreferrer" className="underline">Try opening the link</a>
+            <a href={referenceUrl(sku, 1, stamp)} target="_blank" rel="noopener noreferrer" className="underline">Try opening the link</a>
           </div>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img key={current} src={referenceUrl(sku, current)} alt={`Original ${sku}, photo ${i + 1}`} referrerPolicy="no-referrer"
+          <img key={current} src={referenceUrl(sku, current, stamp)} alt={`Original ${sku}, photo ${i + 1}`} referrerPolicy="no-referrer"
             onError={() => drop(current)} className="h-full w-full object-contain" />
         )}
         {list.length > 1 && (<>

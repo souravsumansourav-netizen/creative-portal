@@ -76,7 +76,7 @@ export function VerifyPanel({ rows, startId, onClose, onChanged }: {
           <div className="min-h-0 flex-1 p-2"><R2Image objectKey={approvedKey(r)} className="h-full w-full" /></div>
         </section>
         {/* the PDP file is named _1 (mood) or _2 (model), so open on the matching live photo */}
-        <ReferenceAngles key={sku} sku={sku} initialAngle={model ? 2 : 1} title="Live on tanishq.co.in" />
+        <ReferenceAngles key={sku} sku={sku} initialAngle={model ? 2 : 1} title="Live on tanishq.co.in" fresh />
       </div>
 
       <footer className="border-t border-black/[0.06] px-5 py-3 text-sm">

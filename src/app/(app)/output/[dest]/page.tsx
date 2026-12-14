@@ -8,7 +8,7 @@ import { batchLabel, btn, btnDanger, btnGhost, Card, Empty, Msg, PageHeader, R2I
 import { Dialog } from "@/components/Dialog";
 import { VerifyPanel } from "@/components/VerifyPanel";
 import { approvedKey, shortDate, who } from "@/lib/routing";
-import { RefImage } from "@/components/RefImage";
+import { ReferenceAngles } from "@/components/ReferenceAngles";
 import { DeleteSku } from "@/components/DeleteSku";
 import { deliveryName } from "@/lib/fileName";
 import { Checkbox, Segmented, TableSkeleton } from "@/components/controls";
@@ -240,8 +240,8 @@ export default function OutputPage({ params }: { params: Promise<{ dest: string 
                 <button className={btnGhost} onClick={() => setPreview(null)}><X size={16} /></button>
               </div>
               <div className="grid min-h-0 flex-1 grid-cols-2 gap-px bg-stone-300">
-                <div className="bg-white p-2"><p className="mb-1 text-xs text-stone-500">Approved image</p><R2Image objectKey={approvedKey(pr)} className="h-[68vh] w-full" /></div>
-                <div className="bg-white p-2"><p className="mb-1 text-xs text-stone-500">Original · tanishq.co.in</p><RefImage sku={pr.shots.skus.sku_code} lazy={false} className="h-[68vh] w-full" /></div>
+                <div className="bg-white p-2"><p className="mb-1 text-xs font-medium text-stone-700">{activeStage === "todo" ? "Approved image" : "Given to the team"}</p><R2Image objectKey={approvedKey(pr)} className="h-[calc(72vh-1.75rem)] w-full" /></div>
+                <div className="h-[72vh] min-h-0 bg-white [&>section]:h-full"><ReferenceAngles key={pr.id} sku={pr.shots.skus.sku_code} initialAngle={pr.shots.shot_type === "model" ? 2 : 1} title={activeStage === "todo" ? "Original · tanishq.co.in" : "Live on tanishq.co.in"} fresh /></div>
               </div>
             </div>
           </div>
