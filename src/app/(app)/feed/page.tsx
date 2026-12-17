@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { ExternalLink, Radio, Search } from "lucide-react";
+import { AlertTriangle, ExternalLink, Radio, Search } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { useLiveData } from "@/lib/hooks";
 import { btnGhost, Card, Empty, input, Msg, PageHeader } from "@/components/ui";
@@ -54,6 +54,8 @@ type Sort = "newest" | "changed" | "price_desc" | "price_asc" | "name";
 
 const PAGE = 1000;
 const SHOW_STEP = 100;
+// The in-stock feed refreshes every 12 hours; warn once the last good refresh is older than this.
+const STALE_HOURS = 13;
 
 const SORT_LABEL: Record<Sort, string> = {
   newest: "Newest on site",
@@ -117,6 +119,7 @@ export default function LiveFeedPage() {
   const [products, setProducts] = useState<FeedProduct[]>([]);
   const [events, setEvents] = useState<FeedEvent[]>([]);
   const [lastRun, setLastRun] = useState<FeedRun | null>(null);
+  const [lastOk, setLastOk] = useState<FeedRun | null>(null);
 
   const [tab, setTab] = useState<Tab>("in_stock");
   const [brand, setBrand] = useState<Brand>("all");
@@ -130,15 +133,19 @@ export default function LiveFeedPage() {
   const { loading, error } = useLiveData(async () => {
     const sb = supabaseBrowser();
     const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
-    const [prods, ev, run] = await Promise.all([
+    const [prods, ev, run, ok] = await Promise.all([
       fetchProducts(),
       sb.from("tanishq_feed_events").select("id,sku_code,event,at,old_price,new_price")
         .gte("at", since).neq("event", "new").order("at", { ascending: false }).limit(2000),
       sb.from("tanishq_feed_runs").select("id,started_at,finished_at,status,products_seen,in_stock,out_of_stock,error")
         .neq("status", "running").order("started_at", { ascending: false }).limit(1),
+      sb.from("tanishq_feed_runs").select("id,started_at,finished_at,status,products_seen,in_stock,out_of_stock,error")
+        .eq("status", "ok").order("finished_at", { ascending: false }).limit(1),
     ]);
     if (ev.error) throw ev.error;
     if (run.error) throw run.error;
+    if (ok.error) throw ok.error;
+    setLastOk(((ok.data ?? [])[0] as FeedRun | undefined) ?? null);
     setProducts(prods);
     setEvents((ev.data ?? []) as FeedEvent[]);
     setLastRun(((run.data ?? [])[0] as FeedRun | undefined) ?? null);
@@ -197,23 +204,44 @@ export default function LiveFeedPage() {
 
   const resetShown = <T,>(set: (v: T) => void) => (v: T) => { set(v); setShown(SHOW_STEP); };
 
+  const okAt = lastOk?.finished_at ? new Date(lastOk.finished_at) : null;
+  const staleHours = okAt ? (Date.now() - okAt.getTime()) / 3_600_000 : null;
+  const stale = !loading && products.length > 0 && (staleHours == null || staleHours > STALE_HOURS);
+
   return (
     <div>
       <PageHeader
         title="Live Feed"
         sub="Every jewellery product on tanishq.co.in (Tanishq and Mia) with today's price and stock. Refreshed every 12 hours, at 12 PM and 12 AM."
       >
-        {lastRun && (
+        {okAt && (
           <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
-            lastRun.status === "ok" ? "bg-apple-green/[0.14] text-ink-green" : "bg-apple-orange/[0.13] text-ink-orange"}`}
-            title={lastRun.error ?? undefined}>
+            stale ? "bg-apple-red/[0.11] text-ink-red" : "bg-apple-green/[0.14] text-ink-green"}`}>
             <Radio size={12} />
-            Updated {dateTimeFmt.format(new Date(lastRun.finished_at ?? lastRun.started_at))}
-            {lastRun.status !== "ok" && ` · ${lastRun.status}`}
+            Updated {dateTimeFmt.format(okAt)}
           </span>
         )}
       </PageHeader>
       <Msg error={error} />
+
+      {stale && (
+        <div className="mb-4 flex items-start gap-3 rounded-2xl border border-apple-red/20 bg-apple-red/[0.06] p-4 text-sm text-ink-red">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">Feed is stale</p>
+            <p className="mt-0.5 text-stone-700">
+              {okAt
+                ? `The last complete refresh was ${Math.floor(staleHours!)} hours ago (${dateTimeFmt.format(okAt)}). Prices and stock below may be out of date.`
+                : "No refresh has completed yet. The products below come from a partial read."}
+              {lastRun && lastRun.status !== "ok" && (
+                <> Latest attempt ({dateTimeFmt.format(new Date(lastRun.finished_at ?? lastRun.started_at))}): {lastRun.status}
+                {lastRun.error ? ` - ${lastRun.error}` : ""}.</>
+              )}
+              {" "}It retries on its own; check GitHub → scrapper-p → Actions → Tanishq Feed if this stays red.
+            </p>
+          </div>
+        </div>
+      )}
 
       <Card className="mb-4 space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-3">
