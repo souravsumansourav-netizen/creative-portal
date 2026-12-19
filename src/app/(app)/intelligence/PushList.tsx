@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { ExternalLink, Play, Send, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, ExternalLink, Play, Send, Sparkles } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { invoke, rpc } from "@/lib/api";
 import { useLiveData } from "@/lib/hooks";
@@ -8,6 +8,7 @@ import { btn, btnGhost, Card, Empty, input, Msg } from "@/components/ui";
 import { Checkbox, Segmented, Select, TableSkeleton } from "@/components/controls";
 import { monthLabel } from "@/lib/dataUpload/prepare";
 import { inr } from "./types";
+import { PickPanel, type Pick } from "./PickPanel";
 
 type Run = {
   id: string; status: "running" | "done" | "error"; error: string | null; created_at: string;
@@ -19,11 +20,6 @@ type Group = {
   group_key: string; name: string; brand: string; category: string; price_band: string | null;
   score: number; live_count: number; sold_units: number; sold_designs: number; atc: number;
 };
-type Pick = {
-  sku_code: string; group_key: string; rank: number; is_new: boolean; units_recent: number; views_recent: number; atc_recent: number;
-  price: number | null; name: string | null; image_url: string | null; product_url: string | null;
-};
-
 const PER_GROUP = 8;
 const PAGE = 8;
 const per100 = (v: unknown) => (typeof v === "number" ? Math.round(v * 100) : null);
@@ -40,6 +36,8 @@ export function PushList() {
   const [shown, setShown] = useState(PAGE);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<{ pick: Pick; group: Group } | null>(null);
+  const closePanel = useCallback(() => setOpen(null), []);
   const [msg, setMsg] = useState<{ error?: string; ok?: string }>({});
 
   const { loading, error, reload } = useLiveData(async () => {
@@ -200,14 +198,21 @@ export function PushList() {
                 <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
                   {items.map((p) => (
                     <li key={p.sku_code} className="min-w-0">
-                      <button type="button" aria-pressed={sel.has(p.sku_code)} onClick={() => toggle([p.sku_code], !sel.has(p.sku_code))}
-                        className={`relative block aspect-square w-full overflow-hidden rounded-xl bg-stone-100 ${sel.has(p.sku_code) ? "ring-2 ring-maroon-700 ring-offset-2" : ""}`}>
-                        {p.image_url && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={p.image_url} alt={p.name ?? p.sku_code} loading="lazy" className="h-full w-full object-cover" />
-                        )}
-                        {p.is_new && <span className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-ink-blue">Not sold yet</span>}
-                      </button>
+                      <div className={`relative rounded-xl ${sel.has(p.sku_code) ? "ring-2 ring-maroon-700 ring-offset-2" : ""}`}>
+                        <button type="button" onClick={() => setOpen({ pick: p, group: g })} aria-label={`Why ${p.name ?? p.sku_code} is suggested`}
+                          className="block aspect-square w-full overflow-hidden rounded-xl bg-stone-100">
+                          {p.image_url && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={p.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                          )}
+                        </button>
+                        {p.is_new && <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-ink-blue">Not sold yet</span>}
+                        <button type="button" role="checkbox" aria-checked={sel.has(p.sku_code)} aria-label={`Select ${p.name ?? p.sku_code}`}
+                          onClick={() => toggle([p.sku_code], !sel.has(p.sku_code))}
+                          className={`absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full border shadow-sm ${sel.has(p.sku_code) ? "border-maroon-700 bg-maroon-700 text-white" : "border-black/20 bg-white/90 text-transparent hover:text-stone-400"}`}>
+                          <Check size={12} strokeWidth={3} />
+                        </button>
+                      </div>
                       <p className="mt-1.5 truncate text-xs font-medium text-stone-800" title={p.name ?? undefined}>{p.name}</p>
                       <p className="flex items-center justify-between gap-1 text-[0.6875rem] text-stone-500">
                         <span className="truncate">{p.price != null ? inr.format(Number(p.price)) : p.sku_code}</span>
@@ -235,6 +240,18 @@ export function PushList() {
             </div>
           )}
         </>
+      )}
+
+      {open && (
+        <PickPanel
+          pick={open.pick}
+          month={month}
+          target={run?.target_month ? monthLabel(run.target_month) : "next month"}
+          evidence={`${open.group.sold_units.toLocaleString("en-IN")} sold across ${open.group.sold_designs} designs like it (${open.group.name}) in ${month}`}
+          selected={sel.has(open.pick.sku_code)}
+          onSelect={() => toggle([open.pick.sku_code], !sel.has(open.pick.sku_code))}
+          onClose={closePanel}
+        />
       )}
 
       {sel.size > 0 && (
