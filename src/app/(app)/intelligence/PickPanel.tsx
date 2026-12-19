@@ -10,8 +10,9 @@ export type Similar = { sku: string; name: string; units: number; last_month: st
 export type Pick = {
   sku_code: string; group_key: string; rank: number; is_new: boolean; units_recent: number; views_recent: number; atc_recent: number;
   price: number | null; name: string | null; image_url: string | null; product_url: string | null;
+  is_fresh?: boolean; novelty?: number | null;
   chance: number | null; history: "sold" | "viewed" | "unseen" | null;
-  reasons: Record<"interest" | "similar" | "design" | "price" | "season", number> | null;
+  reasons: Record<string, number> | null;
   lookalikes: Similar[] | null;
   traits: Partial<Record<"category" | "jtype" | "colour" | "karat" | "motif" | "band", string | null>> | null;
 };
@@ -55,8 +56,9 @@ export function PickPanel({ pick, month, target, evidence, selected, onSelect, o
     design: ["Its design", [t.category, t.jtype, t.colour && `${t.colour} metal`, t.karat && `${t.karat} karat`, t.motif?.replace(/_/g, " ")].filter(Boolean).join(", ") || "Few attributes known"],
     price: ["Its price", t.band ? `In the ${t.band} band` : "Price not known"],
     season: ["Time of year", `Predicting ${target}`],
+    photo: ["Its look", "How the designs that look most like it did"],
   };
-  const reasons = Object.entries(pick.reasons ?? {}).filter(([k, v]) => k !== "season" || Math.abs(v) >= 0.05).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  const reasons = Object.entries(pick.reasons ?? {}).filter(([k, v]) => k in facts && ((k !== "season" && k !== "photo") || Math.abs(v) >= 0.05)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
   const biggest = Math.max(0.5, ...reasons.map(([, v]) => Math.abs(v)));
 
   return (
@@ -113,7 +115,7 @@ export function PickPanel({ pick, month, target, evidence, selected, onSelect, o
 
               <section>
                 <h4 className="text-sm font-semibold text-stone-900">Closest designs that have sold</h4>
-                <p className="mb-2 text-xs text-stone-500">Matched on attributes and price, not on the photos.</p>
+                <p className="mb-2 text-xs text-stone-500">{pick.lookalikes?.some((s) => s.same.includes("look")) ? "Matched on how they look, then attributes and price." : "Matched on attributes and price, not on the photos."}</p>
                 {!pick.lookalikes?.length && <p className="text-sm text-stone-500">No design in this category has sold yet.</p>}
                 <ul className="space-y-2.5">
                   {pick.lookalikes?.map((s) => (

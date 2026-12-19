@@ -22,6 +22,8 @@ type Group = {
 };
 const PER_GROUP = 8;
 const PAGE = 8;
+const DISTINCT = 75; // looks less like anything else than three quarters of the range
+const NEW_PAGE = 32;
 const per100 = (v: unknown) => (typeof v === "number" ? Math.round(v * 100) : null);
 
 export function PushList() {
@@ -33,6 +35,10 @@ export function PushList() {
   const [category, setCategory] = useState("all");
   const [band, setBand] = useState("all");
   const [onlyNew, setOnlyNew] = useState(false);
+  const [view, setView] = useState<"groups" | "new">("groups");
+  const [onlyDistinct, setOnlyDistinct] = useState(false);
+  const [fresh, setFresh] = useState<Pick[] | null>(null);
+  const [freshShown, setFreshShown] = useState(NEW_PAGE);
   const [shown, setShown] = useState(PAGE);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -92,6 +98,35 @@ export function PushList() {
     return () => { live = false; };
   }, [run, pageKeys, onlyNew]);
 
+  useEffect(() => {
+    if (!run || view !== "new") return;
+    let live = true;
+    setFresh(null);
+    setFreshShown(NEW_PAGE);
+    (async () => {
+      const sb = supabaseBrowser();
+      let q = sb.from("predictor_picks").select("*").eq("run_id", run.id).eq("is_fresh", true);
+      if (brand !== "all") q = q.eq("brand", brand);
+      if (category !== "all") q = q.eq("traits->>category", category);
+      if (band !== "all") q = q.eq("traits->>band", band);
+      if (onlyDistinct) q = q.gte("novelty", DISTINCT);
+      const res = await q.order("score", { ascending: false }).limit(400);
+      if (res.error) throw res.error;
+      const all = (res.data ?? []) as Pick[];
+      const gone = new Set<string>();
+      for (let i = 0; i < all.length; i += 200) {
+        const out = await sb.from("tanishq_feed_products").select("sku_code").neq("stock_status", "in_stock").in("sku_code", all.slice(i, i + 200).map((p) => p.sku_code));
+        if (out.error) throw out.error;
+        for (const r of out.data ?? []) gone.add(r.sku_code);
+      }
+      // at most three per group, so one popular shape does not fill the screen
+      const count: Record<string, number> = {};
+      const varied = all.filter((p) => !gone.has(p.sku_code) && (count[p.group_key] = (count[p.group_key] ?? 0) + 1) <= 3);
+      if (live) setFresh(varied);
+    })().catch((e) => live && setMsg({ error: (e as Error).message }));
+    return () => { live = false; };
+  }, [run, view, brand, category, band, onlyDistinct]);
+
   async function onRun() {
     setBusy(true);
     setMsg({});
@@ -124,6 +159,40 @@ export function PushList() {
       for (const c of codes) on ? n.add(c) : n.delete(c);
       return n;
     });
+
+  const tile = (p: Pick, g: Group) => (
+    <>
+                      <div className={`relative rounded-xl ${sel.has(p.sku_code) ? "ring-2 ring-maroon-700 ring-offset-2" : ""}`}>
+                        <button type="button" onClick={() => setOpen({ pick: p, group: g })} aria-label={`Why ${p.name ?? p.sku_code} is suggested`}
+                          className="block aspect-square w-full overflow-hidden rounded-xl bg-stone-100">
+                          {p.image_url && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={p.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                          )}
+                        </button>
+                        {view === "new" && (p.novelty ?? 0) >= DISTINCT ? <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-maroon-800">Distinct look</span>
+                          : p.is_new && <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-ink-blue">Not sold yet</span>}
+                        <button type="button" role="checkbox" aria-checked={sel.has(p.sku_code)} aria-label={`Select ${p.name ?? p.sku_code}`}
+                          onClick={() => toggle([p.sku_code], !sel.has(p.sku_code))}
+                          className={`absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full border shadow-sm ${sel.has(p.sku_code) ? "border-maroon-700 bg-maroon-700 text-white" : "border-black/20 bg-white/90 text-transparent hover:text-stone-400"}`}>
+                          <Check size={12} strokeWidth={3} />
+                        </button>
+                      </div>
+                      <p className="mt-1.5 truncate text-xs font-medium text-stone-800" title={p.name ?? undefined}>{p.name}</p>
+                      <p className="flex items-center justify-between gap-1 text-[0.6875rem] text-stone-500">
+                        <span className="truncate">{p.price != null ? inr.format(Number(p.price)) : p.sku_code}</span>
+                        {p.product_url && (
+                          <a href={p.product_url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${p.sku_code} on the site`} className="shrink-0 text-stone-400 hover:text-stone-800">
+                            <ExternalLink size={11} />
+                          </a>
+                        )}
+                      </p>
+                      <p className="truncate text-[0.6875rem] text-stone-400">
+                        {p.units_recent ? `${p.units_recent} sold` : p.views_recent ? `${p.views_recent.toLocaleString("en-IN")} views` : "No traffic yet"}
+                        {p.atc_recent ? ` · ${p.atc_recent} to cart` : ""}
+                      </p>
+    </>
+  );
 
   const m = run?.metrics;
   const month = run?.data_month ? monthLabel(run.data_month) : "";
@@ -159,6 +228,8 @@ export function PushList() {
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-3">
+            <Segmented value={view} onChange={setView}
+              options={[{ value: "groups" as const, label: "Best bets" }, { value: "new" as const, label: "New designs" }]} />
             <Segmented value={brand} onChange={(v) => { setBrand(v); setShown(PAGE); }}
               options={[{ value: "all" as const, label: "All" }, { value: "Tanishq" as const, label: "Tanishq" }, { value: "Mia" as const, label: "Mia" }]} />
             <Select className={input} value={category} onChange={(e) => { setCategory(e.target.value); setShown(PAGE); }}>
@@ -170,13 +241,39 @@ export function PushList() {
               {bands.map((b) => <option key={b} value={b}>{b}</option>)}
             </Select>
             <label className="flex items-center gap-2 text-sm text-stone-700">
-              <Checkbox checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only products not sold yet
+              {view === "groups"
+                ? <><Checkbox checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only products not sold yet</>
+                : <><Checkbox checked={onlyDistinct} onChange={(e) => setOnlyDistinct(e.target.checked)} /> Only distinct looks</>}
             </label>
           </div>
 
-          {!visible.length && <Empty>No groups match these filters</Empty>}
+          {view === "new" && (
+            <>
+              <p className="mb-3 max-w-3xl text-sm text-stone-600">
+                In stock, never sold and hardly seen yet. Ranked against each other on their design and how similar designs did.
+                With no history of their own the chances are low, so give these a small test push and judge them by views and add-to-carts.
+              </p>
+              {!fresh ? <TableSkeleton /> : !fresh.length ? <Empty hint="If the list was made before this view was added, press Refresh list.">No new designs match these filters</Empty> : (
+                <Card>
+                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+                    {fresh.slice(0, freshShown).map((p) => {
+                      const g = groups.find((x) => x.group_key === p.group_key);
+                      return g ? <li key={p.sku_code} className="min-w-0">{tile(p, g)}</li> : null;
+                    })}
+                  </ul>
+                </Card>
+              )}
+              {fresh && fresh.length > freshShown && (
+                <div className="mt-4 flex justify-center">
+                  <button type="button" className={btnGhost} onClick={() => setFreshShown((n) => n + NEW_PAGE)}>Show more designs</button>
+                </div>
+              )}
+            </>
+          )}
 
-          {page.map((g, i) => {
+          {view === "groups" && !visible.length && <Empty>No groups match these filters</Empty>}
+
+          {view === "groups" && page.map((g, i) => {
             const items = picks[g.group_key] ?? [];
             const codes = items.map((p) => p.sku_code);
             return (
@@ -197,36 +294,7 @@ export function PushList() {
                 </div>
                 <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
                   {items.map((p) => (
-                    <li key={p.sku_code} className="min-w-0">
-                      <div className={`relative rounded-xl ${sel.has(p.sku_code) ? "ring-2 ring-maroon-700 ring-offset-2" : ""}`}>
-                        <button type="button" onClick={() => setOpen({ pick: p, group: g })} aria-label={`Why ${p.name ?? p.sku_code} is suggested`}
-                          className="block aspect-square w-full overflow-hidden rounded-xl bg-stone-100">
-                          {p.image_url && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={p.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
-                          )}
-                        </button>
-                        {p.is_new && <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-ink-blue">Not sold yet</span>}
-                        <button type="button" role="checkbox" aria-checked={sel.has(p.sku_code)} aria-label={`Select ${p.name ?? p.sku_code}`}
-                          onClick={() => toggle([p.sku_code], !sel.has(p.sku_code))}
-                          className={`absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full border shadow-sm ${sel.has(p.sku_code) ? "border-maroon-700 bg-maroon-700 text-white" : "border-black/20 bg-white/90 text-transparent hover:text-stone-400"}`}>
-                          <Check size={12} strokeWidth={3} />
-                        </button>
-                      </div>
-                      <p className="mt-1.5 truncate text-xs font-medium text-stone-800" title={p.name ?? undefined}>{p.name}</p>
-                      <p className="flex items-center justify-between gap-1 text-[0.6875rem] text-stone-500">
-                        <span className="truncate">{p.price != null ? inr.format(Number(p.price)) : p.sku_code}</span>
-                        {p.product_url && (
-                          <a href={p.product_url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${p.sku_code} on the site`} className="shrink-0 text-stone-400 hover:text-stone-800">
-                            <ExternalLink size={11} />
-                          </a>
-                        )}
-                      </p>
-                      <p className="truncate text-[0.6875rem] text-stone-400">
-                        {p.units_recent ? `${p.units_recent} sold` : p.views_recent ? `${p.views_recent.toLocaleString("en-IN")} views` : "No traffic yet"}
-                        {p.atc_recent ? ` · ${p.atc_recent} to cart` : ""}
-                      </p>
-                    </li>
+                    <li key={p.sku_code} className="min-w-0">{tile(p, g)}</li>
                   ))}
                 </ul>
                 {!items.length && <p className="text-xs text-stone-400">{picks[g.group_key] ? "Nothing to show in this group with these filters." : "Loading…"}</p>}
@@ -234,7 +302,7 @@ export function PushList() {
             );
           })}
 
-          {visible.length > shown && (
+          {view === "groups" && visible.length > shown && (
             <div className="flex justify-center">
               <button type="button" className={btnGhost} onClick={() => setShown((n) => n + PAGE)}>Show more groups</button>
             </div>
