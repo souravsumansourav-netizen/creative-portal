@@ -7,7 +7,7 @@ import { useLiveData } from "@/lib/hooks";
 import { btn, btnGhost, Card, Empty, input, Msg, PageHeader } from "@/components/ui";
 import { Checkbox, Segmented, Select, TableSkeleton } from "@/components/controls";
 import { IntelDrawer, IntelThumb, ProbPill, StockLabelBadge, TierBadge } from "./IntelDrawer";
-import { UploadPanel } from "./UploadPanel";
+import { ModelBar } from "./ModelBar";
 import {
   DESIGN_AXES,
   driverLabel,
@@ -304,7 +304,7 @@ export default function IntelligencePage() {
       <PageHeader title="SKU Intelligence" sub="Demand predictions, design pattern insights, and one-click Triage discovery." />
       <Msg error={msg.error ?? loadError} ok={msg.ok} />
 
-      <UploadPanel batches={batches} onMsg={setMsg} onReload={reload} />
+      <ModelBar batches={batches} onMsg={setMsg} onReload={reload} />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Segmented

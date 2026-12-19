@@ -52,8 +52,8 @@ export function Nav({ role, name }: { role: Role; name: string }) {
   const isAdmin = role === "admin";
   const reviewerView = isAdmin && mode === "reviewer";
   const items = NAV.filter((n) => (isAdmin ? !reviewerView || n.roles.includes("approver") : n.roles.includes(role)));
-  const primary = items.slice(0, PRIMARY);
-  const more = items.slice(PRIMARY);
+  const primary = items.filter((n) => !n.more).slice(0, PRIMARY);
+  const more = items.filter((n) => !primary.includes(n));
   const isActive = (href: string) => path.startsWith(href);
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
   const roleLabel = isAdmin && mode ? `${mode} view` : role.replace("_", " ");

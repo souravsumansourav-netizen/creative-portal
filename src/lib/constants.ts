@@ -1,7 +1,7 @@
 export type Role = "uploader" | "approver" | "creator" | "pdp_uploader" | "performance" | "admin";
 export const ROLES: Role[] = ["uploader", "approver", "creator", "pdp_uploader", "performance", "admin"];
 
-export const NAV: { href: string; label: string; roles: Role[] }[] = [
+export const NAV: { href: string; label: string; roles: Role[]; more?: boolean }[] = [
   { href: "/upload", label: "Upload", roles: ["uploader"] },
   { href: "/triage", label: "Triage", roles: ["approver"] },
   { href: "/intelligence", label: "Intelligence", roles: ["approver", "uploader"] },
@@ -14,6 +14,7 @@ export const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: "/production", label: "Production", roles: ["creator"] },
   { href: "/output/pdp", label: "PDP", roles: ["pdp_uploader", "approver"] },
   { href: "/output/performance", label: "Performance", roles: ["performance", "approver"] },
+  { href: "/data", label: "Data Uploader", roles: ["approver", "uploader"], more: true },
   { href: "/admin/batches", label: "Batches", roles: [] },
   { href: "/admin/rename", label: "Rename images", roles: [] },
   { href: "/admin/users", label: "Users", roles: [] },
