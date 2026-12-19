@@ -8,6 +8,7 @@ import { btn, btnGhost, Card, Empty, input, Msg, PageHeader } from "@/components
 import { Checkbox, Segmented, Select, TableSkeleton } from "@/components/controls";
 import { IntelDrawer, IntelThumb, ProbPill, StockLabelBadge, TierBadge } from "./IntelDrawer";
 import { ModelBar } from "./ModelBar";
+import { PushList } from "./PushList";
 import {
   DESIGN_AXES,
   driverLabel,
@@ -87,7 +88,7 @@ async function fetchInChunks<T>(table: string, cols: string, codes: string[]): P
 }
 
 export default function IntelligencePage() {
-  const [viewTab, setViewTab] = useState<"predictions" | "insights">("predictions");
+  const [viewTab, setViewTab] = useState<"push" | "predictions" | "insights">("predictions");
   const [batches, setBatches] = useState<UploadBatch[]>([]);
   const [items, setItems] = useState<IntelItem[]>([]);
   const [msg, setMsg] = useState<{ error?: string; ok?: string }>({});
@@ -312,12 +313,15 @@ export default function IntelligencePage() {
           onChange={setViewTab}
           options={[
             { value: "predictions" as const, label: "SKU Predictions", badge: items.length },
+            { value: "push" as const, label: "Push list" },
             { value: "insights" as const, label: "Design & Aesthetic Insights" },
           ]}
         />
       </div>
 
-      {viewTab === "insights" ? (
+      {viewTab === "push" ? (
+        <PushList />
+      ) : viewTab === "insights" ? (
         <Card className="p-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] px-5 py-3.5">
             <p className="text-sm font-medium text-stone-700">Aggregated design tags across scored SKUs</p>

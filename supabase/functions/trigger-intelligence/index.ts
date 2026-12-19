@@ -1,11 +1,12 @@
-// trigger-intelligence: dispatches the train_intelligence.yml workflow in souravsumansourav-netizen/scrapper-p.
+// trigger-intelligence: dispatches a workflow in souravsumansourav-netizen/scrapper-p:
+// train_intelligence.yml by default, or predictor.yml (the push list) when called with { job: "predictor" }.
 import { authenticate, HttpError, json, serve } from "../_shared/common.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST required");
   await authenticate(req, ["approver", "uploader"]);
 
-  const body = await req.json().catch(() => ({})) as { batch_id?: unknown };
+  const body = await req.json().catch(() => ({})) as { batch_id?: unknown; job?: unknown };
   const batchId = typeof body.batch_id === "string" ? body.batch_id.trim() : "";
 
   const githubToken = Deno.env.get("GITHUB_TOKEN");
@@ -17,7 +18,8 @@ serve(async (req) => {
   }
 
   const repo = Deno.env.get("GITHUB_INTEL_REPO") || "souravsumansourav-netizen/scrapper-p";
-  const workflow = Deno.env.get("GITHUB_INTEL_WORKFLOW") || "train_intelligence.yml";
+  const predictor = body.job === "predictor"; // takes no inputs
+  const workflow = predictor ? "predictor.yml" : Deno.env.get("GITHUB_INTEL_WORKFLOW") || "train_intelligence.yml";
   const ref = Deno.env.get("GITHUB_INTEL_BRANCH") || "main";
   const url = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`;
 
@@ -30,7 +32,7 @@ serve(async (req) => {
       "Content-Type": "application/json",
       "User-Agent": "creative-portal-edge-fn",
     },
-    body: JSON.stringify({ ref, inputs: { batch_id: batchId } }),
+    body: JSON.stringify(predictor ? { ref } : { ref, inputs: { batch_id: batchId } }),
   });
 
   if (!ghRes.ok) {
