@@ -24,6 +24,8 @@ const PER_GROUP = 8;
 const PAGE = 8;
 const DISTINCT = 75; // looks less like anything else than three quarters of the range
 const NEW_PAGE = 32;
+// a group key is brand|category|jewellery type|price band|design theme
+const typeOf = (g: Group) => g.group_key.split("|")[2] ?? "";
 const per100 = (v: unknown) => (typeof v === "number" ? Math.round(v * 100) : null);
 
 export function PushList() {
@@ -33,6 +35,7 @@ export function PushList() {
   const [picks, setPicks] = useState<Record<string, Pick[]>>({});
   const [brand, setBrand] = useState<"all" | "Tanishq" | "Mia">("all");
   const [category, setCategory] = useState("all");
+  const [type, setType] = useState("all");
   const [band, setBand] = useState("all");
   const [onlyNew, setOnlyNew] = useState(false);
   const [view, setView] = useState<"groups" | "new">("groups");
@@ -63,10 +66,11 @@ export function PushList() {
   // Very small groups are too thin to call a pattern.
   const visible = useMemo(
     () => groups.filter((g) => g.live_count >= 3 && (brand === "all" || g.brand === brand) &&
-      (category === "all" || g.category === category) && (band === "all" || g.price_band === band)),
-    [groups, brand, category, band],
+      (category === "all" || g.category === category) && (type === "all" || typeOf(g) === type) && (band === "all" || g.price_band === band)),
+    [groups, brand, category, type, band],
   );
   const categories = useMemo(() => [...new Set(groups.map((g) => g.category))].sort(), [groups]);
+  const types = useMemo(() => [...new Set(groups.map(typeOf).filter(Boolean))].sort(), [groups]);
   const bands = ["under 25k", "25k-50k", "50k-1L", "above 1L"];
   const page = visible.slice(0, shown);
   const pageKeys = page.map((g) => g.group_key).join("\n");
@@ -108,6 +112,7 @@ export function PushList() {
       let q = sb.from("predictor_picks").select("*").eq("run_id", run.id).eq("is_fresh", true);
       if (brand !== "all") q = q.eq("brand", brand);
       if (category !== "all") q = q.eq("traits->>category", category);
+      if (type !== "all") q = q.eq("traits->>jtype", type);
       if (band !== "all") q = q.eq("traits->>band", band);
       if (onlyDistinct) q = q.gte("novelty", DISTINCT);
       const res = await q.order("score", { ascending: false }).limit(400);
@@ -125,7 +130,7 @@ export function PushList() {
       if (live) setFresh(varied);
     })().catch((e) => live && setMsg({ error: (e as Error).message }));
     return () => { live = false; };
-  }, [run, view, brand, category, band, onlyDistinct]);
+  }, [run, view, brand, category, type, band, onlyDistinct]);
 
   async function onRun() {
     setBusy(true);
@@ -235,6 +240,10 @@ export function PushList() {
             <Select className={input} value={category} onChange={(e) => { setCategory(e.target.value); setShown(PAGE); }}>
               <option value="all">All categories</option>
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </Select>
+            <Select className={input} value={type} onChange={(e) => { setType(e.target.value); setShown(PAGE); }}>
+              <option value="all">All jewellery types</option>
+              {types.map((t) => <option key={t} value={t}>{t}</option>)}
             </Select>
             <Select className={input} value={band} onChange={(e) => { setBand(e.target.value); setShown(PAGE); }}>
               <option value="all">All prices</option>
