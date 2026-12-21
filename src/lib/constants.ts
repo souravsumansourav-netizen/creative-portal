@@ -15,6 +15,7 @@ export const NAV: { href: string; label: string; roles: Role[]; more?: boolean }
   { href: "/output/pdp", label: "PDP", roles: ["pdp_uploader", "approver"] },
   { href: "/output/performance", label: "Performance", roles: ["performance", "approver"] },
   { href: "/data", label: "Data Uploader", roles: ["approver", "uploader"], more: true },
+  { href: "/analytics", label: "Analytics", roles: ["approver", "uploader"], more: true },
   { href: "/admin/batches", label: "Batches", roles: [] },
   { href: "/admin/rename", label: "Rename images", roles: [] },
   { href: "/admin/users", label: "Users", roles: [] },
