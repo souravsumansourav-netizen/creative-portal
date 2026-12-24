@@ -1,12 +1,13 @@
 "use client";
 import { useRef, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { invoke, postResubmitComment, uploadToR2 } from "@/lib/api";
+import { invoke, postResubmitComment, rpc, uploadToR2 } from "@/lib/api";
 import { useLiveData } from "@/lib/hooks";
-import { Badge, batchLabel, btn, Card, Empty, input, Msg, PageHeader, R2Image } from "@/components/ui";
+import { Badge, batchLabel, btn, btnGhost, Card, Empty, input, Msg, PageHeader, R2Image } from "@/components/ui";
+import { Dialog } from "@/components/Dialog";
 import { REJECT_REASONS } from "@/lib/constants";
 import { TableSkeleton } from "@/components/controls";
-import { FilePicker, Segmented } from "@/components/controls";
+import { Checkbox, FilePicker, Segmented, Select } from "@/components/controls";
 import { CategoryChips } from "@/components/CategoryChips";
 import { DeleteSku } from "@/components/DeleteSku";
 import { CompareViewer } from "@/components/CompareViewer";
@@ -44,8 +45,16 @@ const FILTERS: { key: Filter; label: string; match: (s: string) => boolean }[] =
 const isRedo = (s: any) =>
   s.shot_versions.some((v: any) => v.review_status === "rejected" && !String(v.reject_comment ?? "").startsWith("Not selected"));
 
+const ownerName = (p: any) => p?.full_name || p?.email || "Unassigned";
+
 export default function ProductionPage() {
-  const [shots, setShots] = useState<any[]>([]);
+  const [allShots, setShots] = useState<any[]>([]);
+  // Reviewers and admins see every creator's shots and can hand them over; creators only ever see their own (RLS).
+  const [manager, setManager] = useState(false);
+  const [creators, setCreators] = useState<any[]>([]);
+  const [creatorSel, setCreatorSel] = useState("all"); // "all" | "none" | a creator id
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [reassign, setReassign] = useState<string[] | null>(null); // shot ids in the open dialog
   const [tab, setTab] = useState<ShotType | "variations">("mood");
   const [filter, setFilter] = useState<Filter>("todo");
   const [cat, setCat] = useState("all"); // category filter ("all" or a group name)
@@ -58,9 +67,18 @@ export default function ProductionPage() {
   const [compare, setCompare] = useState<{ ids: string[]; start: string; uploaded: boolean; right?: "original" | "reference" } | null>(null);
 
   const { loading, error: loadError, reload } = useLiveData(async () => {
-    const { data, error } = await supabaseBrowser()
+    const sb = supabaseBrowser();
+    const { data: { user } } = await sb.auth.getUser();
+    const { data: me } = await sb.from("profiles").select("role").eq("id", user!.id).single();
+    const mgr = me?.role === "admin" || me?.role === "approver";
+    setManager(mgr);
+    if (mgr) {
+      const { data: cs } = await sb.from("profiles").select("id, full_name, email").eq("role", "creator");
+      setCreators((cs ?? []).sort((a: any, b: any) => ownerName(a).localeCompare(ownerName(b))));
+    }
+    const { data, error } = await sb
       .from("shots")
-      .select("id, shot_type, status, current_version, skus(id, sku_code, batches(id, batch_no, name)), shot_versions(id, version_no, review_status, reject_reason, reject_comment, assets(object_key), version_references(assets(object_key)))")
+      .select("id, shot_type, status, current_version, creator_id, profiles:creator_id(full_name, email), skus(id, sku_code, batches(id, batch_no, name)), shot_versions(id, version_no, review_status, reject_reason, reject_comment, assets(object_key), version_references(assets(object_key)))")
       .neq("status", "dropped").order("created_at");
     if (error) throw error;
     setShots(data ?? []);
@@ -98,6 +116,8 @@ export default function ProductionPage() {
     setBusy(null);
   }
 
+  // the creator filter narrows everything below it (cards, tabs, counts, chips)
+  const shots = manager && creatorSel !== "all" ? allShots.filter((s) => (s.creator_id ?? "none") === creatorSel) : allShots;
   const reason = (v: string) => REJECT_REASONS.find((r) => r.value === v)?.label ?? v;
   const shotTab: ShotType = tab === "variations" ? "mood" : tab;
   const ofType = shots.filter((s) => s.shot_type === shotTab);
@@ -119,11 +139,17 @@ export default function ProductionPage() {
   // sent-back shots get their own cards; everything else stays in the table
   const redoRows = isTodo ? rows.filter(isRedo) : [];
   const tableRows = isTodo ? rows.filter((s) => !isRedo(s)) : rows;
+  const canPick = manager && isTodo; // only shots still in production can change hands
+  const pickable = [...redoRows, ...tableRows].map((s) => s.id);
+  const chosen = pickable.filter((id) => picked.has(id));
+  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const allChosen = pickable.length > 0 && chosen.length === pickable.length;
+  const toggleAll = () => setPicked((p) => { const n = new Set(p); pickable.forEach((id) => (allChosen ? n.delete(id) : n.add(id))); return n; });
   const withImage = (list: any[]) => list.filter((x) => x.shot_versions.some((v: any) => v.assets)).map((x) => x.id);
 
   return (
     <>
-      <PageHeader title="Production" sub="One image per shot, or many named after the SKU code. JPEG only." />
+      <PageHeader title="Production" sub={manager ? "Every creator's shots. Filter by creator and hand shots that are still in production to someone else." : "One image per shot, or many named after the SKU code. JPEG only."} />
       <Msg error={msg.error ?? loadError} ok={msg.ok} />
       {errors.length > 0 && (
         <Card className="mb-4 border-red-200 bg-red-50">
@@ -134,7 +160,7 @@ export default function ProductionPage() {
         </Card>
       )}
 
-      <SummaryCards shots={shots} filter={filter} onFilter={setFilter} />
+      <SummaryCards shots={shots} filter={filter} onFilter={setFilter} manager={manager} />
 
       <div className="mb-4">
         <Segmented
@@ -143,7 +169,7 @@ export default function ProductionPage() {
           options={[
             { value: "mood" as const, label: "Mood shots", badge: `${count("mood", "todo")} to do` },
             { value: "model" as const, label: "Model shots", badge: `${count("model", "todo")} to do` },
-            { value: "variations" as const, label: "Variations" },
+            ...(manager ? [] : [{ value: "variations" as const, label: "Variations" }]),
           ]}
         />
       </div>
@@ -151,7 +177,7 @@ export default function ProductionPage() {
       {tab === "variations" ? (
         <VariationsPanel shots={shots} busy={busy} onSend={(files, shot, note) => send(files, shot.shot_type, shot.id, true, note)} />
       ) : (<>
-      <Card className={`mb-4 flex flex-wrap items-center gap-3 text-sm ${theme.box}`}>
+      {!manager && <Card className={`mb-4 flex flex-wrap items-center gap-3 text-sm ${theme.box}`}>
         <div className="mr-auto">
           <p className="font-medium">Bulk upload · {theme.label}</p>
           <p className="text-stone-600">{theme.hint}</p>
@@ -161,13 +187,28 @@ export default function ProductionPage() {
         <button className={btn} disabled={!!busy || !bulkFiles.length} onClick={() => send(bulkFiles, shotTab)}>
           {busy === "bulk" ? "Uploading…" : "Upload images"}
         </button>
-      </Card>
+      </Card>}
 
       <div className="mb-3">
         <Segmented value={filter} onChange={(v) => setFilter(v)}
           options={FILTERS.map((f) => ({ value: f.key, label: f.label, badge: count(shotTab, f.key) }))} />
       </div>
 
+      {manager && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <Select className={input} value={creatorSel} onChange={(e) => { setCreatorSel(e.target.value); setPicked(new Set()); }} aria-label="Filter by creator">
+            <option value="all">All creators</option>
+            <option value="none">Unassigned</option>
+            {creators.map((c) => <option key={c.id} value={c.id}>{ownerName(c)}</option>)}
+          </Select>
+          {canPick && pickable.length > 0 && (
+            <button type="button" className="inline-flex items-center gap-2 text-[0.8125rem] font-medium text-stone-700" onClick={toggleAll}>
+              <Checkbox checked={allChosen} /> Select all {pickable.length} shown
+            </button>
+          )}
+          {!isTodo && <span className="text-xs text-stone-500">Only shots in “To do” can be reassigned.</span>}
+        </div>
+      )}
       {isTodo && (
         <div role="group" aria-label="Filter by new or redo" className="mb-3 flex flex-wrap items-center gap-2">
           {([["all", "All", newN + redoN], ["new", "New", newN], ["redo", "Redo", redoN]] as [Kind, string, number][]).map(([k, label, n]) => {
@@ -194,7 +235,10 @@ export default function ProductionPage() {
           <div className="stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {redoRows.map((s) => (
               <RedoCard key={s.id} shot={s} busy={!!busy} uploading={busy === s.id}
-                onUpload={(f) => send([f], s.shot_type, s.id)}
+                onUpload={manager ? undefined : (f) => send([f], s.shot_type, s.id)}
+                owner={manager ? ownerName(s.profiles) : undefined}
+                select={manager ? <Checkbox className="mt-1" checked={picked.has(s.id)} onChange={() => toggle(s.id)} title="Select to reassign" /> : undefined}
+                extra={manager ? <button type="button" className={btnGhost} onClick={() => setReassign([s.id])}>Reassign</button> : undefined}
                 onCompare={(right) => setCompare({ ids: withImage(redoRows), start: s.id, uploaded: false, right })} />
             ))}
           </div>
@@ -206,7 +250,7 @@ export default function ProductionPage() {
         <Card className="overflow-x-auto p-0">
           <table className="w-full text-sm">
             <thead className="bg-black/[0.025] text-left text-stone-500">
-              <tr><th className="p-2">Batch</th><th>SKU</th><th>Category</th><th>Preview</th><th>Status</th><th>Ver.</th><th>Latest feedback</th><th /></tr>
+              <tr>{canPick && <th className="w-9 p-2"><Checkbox checked={allChosen} onChange={toggleAll} title="Select all shown" /></th>}<th className="p-2">Batch</th><th>SKU</th>{manager && <th>Creator</th>}<th>Category</th><th>Preview</th><th>Status</th><th>Ver.</th><th>Latest feedback</th><th /></tr>
             </thead>
             <tbody>
               {tableRows.map((s) => {
@@ -219,10 +263,12 @@ export default function ProductionPage() {
                   .sort((a: any, b: any) => b.version_no - a.version_no).slice(0, 4);
                 return (
                   <tr key={s.id} className={`border-t border-black/[0.05] ${isTodo && isRedo(s) ? "bg-red-50/50" : ""}`}>
+                    {canPick && <td className="p-2"><Checkbox checked={picked.has(s.id)} onChange={() => toggle(s.id)} title="Select to reassign" /></td>}
                     <td className="p-2">{batchLabel(s.skus.batches)}</td>
                     <td className="font-medium">
                       <a href={`/shots/${s.id}`} target="_blank" rel="noopener noreferrer" className="hover:text-maroon-700 hover:underline">{s.skus.sku_code}</a>
                     </td>
+                    {manager && <td className="pr-2 text-stone-700">{ownerName(s.profiles)}</td>}
                     <td className="py-2 pr-2">
                       <span className="text-stone-800">{categoryOf(s.skus.sku_code).group}</span>
                     </td>
@@ -270,7 +316,10 @@ export default function ProductionPage() {
                     </td>
                     <td className="p-2 text-right">
                       <DeleteSku skuId={s.skus.id} code={s.skus.sku_code} onDeleted={reload} />
-                      {s.status === "in_production" && (
+                      {manager && s.status === "in_production" && (
+                        <button type="button" className={btnGhost} onClick={() => setReassign([s.id])}>Reassign</button>
+                      )}
+                      {!manager && s.status === "in_production" && (
                         <label className={`${btn} cursor-pointer ${busy ? "pointer-events-none opacity-40" : ""}`}>
                           {busy === s.id ? "Uploading…" : last ? "Upload new version" : "Upload image"}
                           <input type="file" accept="image/jpeg" className="hidden" disabled={!!busy}
@@ -287,8 +336,20 @@ export default function ProductionPage() {
       )}
       </>)}
 
+      {manager && chosen.length > 0 && (
+        <div className="sheet anim-pop fixed inset-x-0 bottom-5 z-50 mx-auto flex w-fit max-w-[calc(100%-2rem)] items-center gap-3 rounded-2xl px-4 py-3 text-sm">
+          <span className="font-medium tabular-nums">{chosen.length} selected</span>
+          <button type="button" className={btn} onClick={() => setReassign(chosen)}>Reassign to…</button>
+          <button type="button" className={btnGhost} onClick={() => setPicked(new Set())}>Clear</button>
+        </div>
+      )}
+      {reassign && (
+        <ReassignDialog ids={reassign} shots={allShots} creators={creators} onClose={() => setReassign(null)}
+          onDone={async (m) => { setReassign(null); setPicked(new Set()); setMsg(m); await reload(); }} />
+      )}
+
       {compare && (
-        <CompareViewer startId={compare.start} justUploaded={compare.uploaded} initialRight={compare.right} canDelete onClose={() => setCompare(null)}
+        <CompareViewer startId={compare.start} justUploaded={compare.uploaded} initialRight={compare.right} canDelete={!manager} onClose={() => setCompare(null)}
           onDeleted={async (_id, hasImages) => {
             await reload();
             setMsg({ ok: "Image deleted." });
@@ -351,7 +412,7 @@ function VariationsPanel({ shots, busy, onSend }: { shots: any[]; busy: string |
 }
 
 /** At-a-glance counters for the creator. Clicking a card filters the list below to that stage. */
-function SummaryCards({ shots, filter, onFilter }: { shots: any[]; filter: Filter; onFilter: (f: Filter) => void }) {
+function SummaryCards({ shots, filter, onFilter, manager }: { shots: any[]; filter: Filter; onFilter: (f: Filter) => void; manager: boolean }) {
   const todo = shots.filter((s) => s.status === "in_production");
   const rework = todo.filter((s) => s.shot_versions.some((v: any) => v.review_status === "rejected")).length;
   const review = shots.filter((s) => s.status === "submitted" || s.status === "in_review").length;
@@ -360,7 +421,7 @@ function SummaryCards({ shots, filter, onFilter }: { shots: any[]; filter: Filte
   const pct = total ? Math.round((done / total) * 100) : 0;
 
   const cards: { key: Filter | null; label: string; n: number; sub?: string; dot: string }[] = [
-    { key: null, label: "Assigned to you", n: total, sub: "mood + model shots", dot: "bg-maroon-700" },
+    { key: null, label: manager ? "Shots shown" : "Assigned to you", n: total, sub: "mood + model shots", dot: "bg-maroon-700" },
     { key: "todo", label: "To do", n: todo.length, sub: rework ? `${rework} sent back for rework` : "nothing sent back", dot: "bg-apple-orange" },
     { key: "review", label: "In review", n: review, sub: "waiting on the reviewer", dot: "bg-apple-purple" },
     { key: "done", label: "Approved", n: done, sub: "approved or complete", dot: "bg-apple-green" },
@@ -388,5 +449,54 @@ function SummaryCards({ shots, filter, onFilter }: { shots: any[]; filter: Filte
         <span className="tabular-nums">{done} of {total} approved · {pct}%</span>
       </div>
     </div>
+  );
+}
+
+/** Hand shots to another creator. The server decides what actually moves and says what it skipped. */
+function ReassignDialog({ ids, shots, creators, onClose, onDone }: {
+  ids: string[]; shots: any[]; creators: any[]; onClose: () => void; onDone: (m: { error?: string; ok?: string }) => void;
+}) {
+  const sel = ids.map((id) => shots.find((s) => s.id === id)).filter(Boolean);
+  const owners = [...new Set(sel.map((s) => ownerName(s.profiles)))];
+  const [to, setTo] = useState("");
+  const [sibling, setSibling] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const withRework = sel.filter((s) => s.shot_versions.length > 0).length;
+  const sameOnly = !!to && sel.every((s) => s.creator_id === to);
+
+  async function go() {
+    setBusy(true); setError(null);
+    try {
+      const r = await rpc("reassign_shots", { p_shot_ids: ids, p_creator_id: to, p_include_siblings: sibling });
+      const who = ownerName(creators.find((c) => c.id === to));
+      const skipped: any[] = r.skipped ?? [];
+      onDone({
+        ok: `Moved ${r.moved} shot${r.moved === 1 ? "" : "s"} to ${who}.${skipped.length ? ` Skipped ${skipped.length}: ${skipped.map((k) => `${k.sku_code} ${k.shot_type} (${k.reason})`).join("; ")}.` : ""}`,
+      });
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
+
+  return (
+    <Dialog title={`Reassign ${sel.length} shot${sel.length === 1 ? "" : "s"}`}
+      subtitle={`${sel.slice(0, 3).map((s) => `${s.skus.sku_code} ${s.shot_type}`).join(", ")}${sel.length > 3 ? ` and ${sel.length - 3} more` : ""} · now with ${owners.slice(0, 3).join(", ")}${owners.length > 3 ? "…" : ""}`}
+      onClose={() => { if (!busy) onClose(); }}
+      footer={<><button type="button" className={btnGhost} disabled={busy} onClick={onClose}>Cancel</button>
+        <button type="button" className={btn} disabled={busy || !to || sameOnly} onClick={go}>{busy ? "Moving…" : "Reassign"}</button></>}>
+      <label className="mb-1 block text-sm font-medium">New creator</label>
+      <Select className={`${input} mb-4 w-full`} value={to} onChange={(e) => setTo(e.target.value)} aria-label="New creator">
+        <option value="">Choose a creator…</option>
+        {creators.map((c) => <option key={c.id} value={c.id}>{ownerName(c)}</option>)}
+      </Select>
+      <button type="button" className="mb-4 flex items-center gap-2 text-sm" onClick={() => setSibling(!sibling)}>
+        <Checkbox checked={sibling} /> Also move the other shot (mood / model) of these SKUs when the same creator has it
+      </button>
+      <ul className="list-disc space-y-1 pl-5 text-xs text-stone-600">
+        <li>Only shots still in production move. Anything already submitted, in review or approved is left where it is.</li>
+        <li>Uploads, sent-back reasons, reference images and comments stay on the shot, so the new creator sees them{withRework ? ` (${withRework} of these already ha${withRework === 1 ? "s" : "ve"} uploads)` : ""}.</li>
+        <li>The previous creator stops seeing these shots straight away. Days waiting keep counting from triage.</li>
+      </ul>
+      {error && <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+    </Dialog>
   );
 }

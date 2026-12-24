@@ -11,7 +11,7 @@ export const NAV: { href: string; label: string; roles: Role[]; more?: boolean }
   { href: "/library", label: "Library", roles: ["approver"] },
   { href: "/routing", label: "Routing", roles: ["approver"] },
   { href: "/dashboard", label: "Dashboard", roles: ["approver"] },
-  { href: "/production", label: "Production", roles: ["creator"] },
+  { href: "/production", label: "Production", roles: ["creator", "approver"] },
   { href: "/output/pdp", label: "PDP", roles: ["pdp_uploader", "approver"] },
   { href: "/output/performance", label: "Performance", roles: ["performance", "approver"] },
   { href: "/data", label: "Data Uploader", roles: ["approver", "uploader"], more: true },

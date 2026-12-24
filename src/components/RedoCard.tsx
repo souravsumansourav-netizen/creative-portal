@@ -19,8 +19,10 @@ function Tile({ label, tone = "text-stone-500", ring = "ring-black/[0.08]", onCl
 }
 
 /** A sent-back shot: what was wrong, what the reviewer wants, and the one thing to do next. */
-export function RedoCard({ shot, busy, uploading, onUpload, onCompare }: {
-  shot: any; busy: boolean; uploading: boolean; onUpload: (f: File) => void; onCompare: (right: "original" | "reference") => void;
+export function RedoCard({ shot, busy, uploading, onUpload, onCompare, owner, select, extra }: {
+  shot: any; busy: boolean; uploading: boolean; onUpload?: (f: File) => void; onCompare: (right: "original" | "reference") => void;
+  /** Reviewer / admin view: who holds the shot, a selection checkbox, and extra actions. Creators never pass these. */
+  owner?: string; select?: React.ReactNode; extra?: React.ReactNode;
 }) {
   const rejected = shot.shot_versions
     .filter((v: any) => v.review_status === "rejected" && !String(v.reject_comment ?? "").startsWith("Not selected"))
@@ -33,9 +35,11 @@ export function RedoCard({ shot, busy, uploading, onUpload, onCompare }: {
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
+        {select}
+        <div className="min-w-0 flex-1">
           <p className="truncate text-base font-semibold">{sku.toUpperCase()}</p>
           <p className="text-xs text-stone-500">{categoryOf(sku).group} · {batchLabel(shot.skus.batches)}</p>
+          {owner && <p className="mt-0.5 text-xs font-medium text-stone-700">Creator · {owner}</p>}
         </div>
         <span className="shrink-0 rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-800">↺ Redo</span>
       </div>
@@ -63,11 +67,14 @@ export function RedoCard({ shot, busy, uploading, onUpload, onCompare }: {
         <a href={`/shots/${shot.id}`} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-maroon-700 hover:underline">
           Reply <ArrowUpRight size={13} className="inline" />
         </a>
+        {extra}
+        {onUpload && (
         <label className={`${btn} cursor-pointer ${busy ? "pointer-events-none opacity-40" : ""}`}>
           <Upload size={15} /> {uploading ? "Uploading…" : "Upload new version"}
           <input type="file" accept="image/jpeg" className="hidden" disabled={busy}
             onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onUpload(f); }} />
         </label>
+        )}
       </div>
     </Card>
   );
