@@ -7,22 +7,28 @@ import { monthLabel } from "@/lib/dataUpload/prepare";
 import { inr } from "./types";
 
 export type Similar = { sku: string; name: string; units: number; last_month: string; price: number | null; image_url: string | null; same: string[] };
+export type Seller = Similar & { product_url: string | null };
 export type Pick = {
   sku_code: string; group_key: string; rank: number; is_new: boolean; units_recent: number; views_recent: number; atc_recent: number;
   price: number | null; name: string | null; image_url: string | null; product_url: string | null;
   is_fresh?: boolean; novelty?: number | null;
+  /** Add-to-carts per view to expect once shoppers see it. Only for products that have not sold. */
+  expected_atc?: number | null;
+  seller?: Seller | null; seller_sku?: string | null;
   chance: number | null; history: "sold" | "viewed" | "unseen" | null;
   reasons: Record<string, number> | null;
   lookalikes: Similar[] | null;
   traits: Partial<Record<"category" | "jtype" | "colour" | "karat" | "motif" | "band", string | null>> | null;
 };
 
+export const percent = (v: number) => (v < 0.01 ? "under 1%" : `${v < 0.1 ? Math.round(v * 1000) / 10 : Math.round(v * 100)}%`);
 export const chanceText = (c: number) => (c < 0.015 ? "About 1 in 100 or less" : `About ${Math.round(c * 100)} in 100`);
 
 const n = (v: number) => v.toLocaleString("en-IN");
 const picture = (url: string | null, sku: string) => (url?.startsWith("http") ? url : referenceUrl(sku));
 
 const BASIS = {
+  fresh: "A new design hardly anyone has seen, so this is how often new designs in its category and price band went on to sell.",
   sold: "It has sold before, so this rests mostly on its own sales record.",
   viewed: "It has not sold yet. This rests on the interest shoppers have shown in it and on how similar designs sold.",
   unseen: "A new design with no views or sales yet. This rests only on its attributes and on similar designs, so treat it as a test, not a sure bet.",
@@ -48,6 +54,7 @@ export function PickPanel({ pick, month, target, evidence, selected, onSelect, o
   }, [onClose]);
 
   const t = pick.traits ?? {};
+  const newDesign = !!pick.is_fresh && pick.expected_atc != null; // lists made before this score explain new designs the old way
   const facts: Record<string, [string, string]> = {
     interest: ["Shopper interest", pick.views_recent || pick.units_recent
       ? `${n(pick.views_recent)} views, ${n(pick.atc_recent)} added to cart, ${n(pick.units_recent)} sold in ${month}`
@@ -58,7 +65,7 @@ export function PickPanel({ pick, month, target, evidence, selected, onSelect, o
     season: ["Time of year", `Predicting ${target}`],
     photo: ["Its look", "How the designs that look most like it did"],
   };
-  const reasons = Object.entries(pick.reasons ?? {}).filter(([k, v]) => k in facts && ((k !== "season" && k !== "photo") || Math.abs(v) >= 0.05)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  const reasons = Object.entries(pick.reasons ?? {}).filter(([k, v]) => k in facts && (!newDesign || k === "design" || k === "price") && ((k !== "season" && k !== "photo") || Math.abs(v) >= 0.05)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
   const biggest = Math.max(0.5, ...reasons.map(([, v]) => Math.abs(v)));
 
   return (
@@ -89,8 +96,20 @@ export function PickPanel({ pick, month, target, evidence, selected, onSelect, o
               <section>
                 <p className="text-xs font-medium text-stone-500">Chance of selling at least one in {target}</p>
                 <p className="mt-0.5 text-[1.75rem] font-semibold tracking-tight text-stone-900">{chanceText(Number(pick.chance))}</p>
-                <p className="mt-1 text-sm leading-snug text-stone-600">{BASIS[pick.history ?? "viewed"]}</p>
+                <p className="mt-1 text-sm leading-snug text-stone-600">{newDesign ? BASIS.fresh : BASIS[pick.history ?? "viewed"]}</p>
               </section>
+
+              {pick.expected_atc != null && (
+                <section>
+                  <p className="text-xs font-medium text-stone-500">Expected add to cart rate if shoppers see it</p>
+                  <p className="mt-0.5 text-[1.75rem] font-semibold tracking-tight text-stone-900">{percent(Number(pick.expected_atc))}</p>
+                  <p className="mt-1 text-sm leading-snug text-stone-600">
+                    {pick.views_recent >= 50
+                      ? `Partly its own result: ${n(pick.atc_recent)} added to cart from ${n(pick.views_recent)} views in ${month}.`
+                      : "Based on how products with its attributes and price did. Its own results take over as views come in."}
+                  </p>
+                </section>
+              )}
 
               <section>
                 <h4 className="mb-2 text-sm font-semibold text-stone-900">Why</h4>

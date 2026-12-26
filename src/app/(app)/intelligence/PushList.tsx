@@ -8,7 +8,8 @@ import { btn, btnGhost, Card, Empty, input, Msg } from "@/components/ui";
 import { Checkbox, Segmented, Select, TableSkeleton } from "@/components/controls";
 import { monthLabel } from "@/lib/dataUpload/prepare";
 import { inr } from "./types";
-import { PickPanel, type Pick } from "./PickPanel";
+import { PickPanel, percent, type Pick } from "./PickPanel";
+import { DISTINCT, SimilarToSellers, WorthShowing } from "./NewDesigns";
 
 type Run = {
   id: string; status: "running" | "done" | "error"; error: string | null; created_at: string;
@@ -16,14 +17,12 @@ type Run = {
   sources: Record<string, string> | null;
   metrics: Record<string, number | string | null> | null;
 };
-type Group = {
+export type Group = {
   group_key: string; name: string; brand: string; category: string; price_band: string | null;
   score: number; live_count: number; sold_units: number; sold_designs: number; atc: number;
 };
 const PER_GROUP = 8;
 const PAGE = 8;
-const DISTINCT = 75; // looks less like anything else than three quarters of the range
-const NEW_PAGE = 32;
 // a group key is brand|category|jewellery type|price band|design theme
 const typeOf = (g: Group) => g.group_key.split("|")[2] ?? "";
 const per100 = (v: unknown) => (typeof v === "number" ? Math.round(v * 100) : null);
@@ -38,10 +37,8 @@ export function PushList() {
   const [type, setType] = useState("all");
   const [band, setBand] = useState("all");
   const [onlyNew, setOnlyNew] = useState(false);
-  const [view, setView] = useState<"groups" | "new">("groups");
+  const [view, setView] = useState<"groups" | "similar" | "worth">("groups");
   const [onlyDistinct, setOnlyDistinct] = useState(false);
-  const [fresh, setFresh] = useState<Pick[] | null>(null);
-  const [freshShown, setFreshShown] = useState(NEW_PAGE);
   const [shown, setShown] = useState(PAGE);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -102,35 +99,13 @@ export function PushList() {
     return () => { live = false; };
   }, [run, pageKeys, onlyNew]);
 
-  useEffect(() => {
-    if (!run || view !== "new") return;
-    let live = true;
-    setFresh(null);
-    setFreshShown(NEW_PAGE);
-    (async () => {
-      const sb = supabaseBrowser();
-      let q = sb.from("predictor_picks").select("*").eq("run_id", run.id).eq("is_fresh", true);
-      if (brand !== "all") q = q.eq("brand", brand);
-      if (category !== "all") q = q.eq("traits->>category", category);
-      if (type !== "all") q = q.eq("traits->>jtype", type);
-      if (band !== "all") q = q.eq("traits->>band", band);
-      if (onlyDistinct) q = q.gte("novelty", DISTINCT);
-      const res = await q.order("score", { ascending: false }).limit(400);
-      if (res.error) throw res.error;
-      const all = (res.data ?? []) as Pick[];
-      const gone = new Set<string>();
-      for (let i = 0; i < all.length; i += 200) {
-        const out = await sb.from("tanishq_feed_products").select("sku_code").neq("stock_status", "in_stock").in("sku_code", all.slice(i, i + 200).map((p) => p.sku_code));
-        if (out.error) throw out.error;
-        for (const r of out.data ?? []) gone.add(r.sku_code);
-      }
-      // at most three per group, so one popular shape does not fill the screen
-      const count: Record<string, number> = {};
-      const varied = all.filter((p) => !gone.has(p.sku_code) && (count[p.group_key] = (count[p.group_key] ?? 0) + 1) <= 3);
-      if (live) setFresh(varied);
-    })().catch((e) => live && setMsg({ error: (e as Error).message }));
-    return () => { live = false; };
-  }, [run, view, brand, category, type, band, onlyDistinct]);
+  // the new-design sections load without the explanations, so fetch those when a product is opened
+  async function openPick(pick: Pick, group: Group) {
+    if (pick.lookalikes !== undefined || !run) return setOpen({ pick, group });
+    const res = await supabaseBrowser().from("predictor_picks").select("*").eq("run_id", run.id).eq("sku_code", pick.sku_code).maybeSingle();
+    if (res.error || !res.data) return setMsg({ error: res.error?.message ?? "That product is no longer on the list." });
+    setOpen({ pick: res.data as Pick, group });
+  }
 
   async function onRun() {
     setBusy(true);
@@ -168,14 +143,14 @@ export function PushList() {
   const tile = (p: Pick, g: Group) => (
     <>
                       <div className={`relative rounded-xl ${sel.has(p.sku_code) ? "ring-2 ring-maroon-700 ring-offset-2" : ""}`}>
-                        <button type="button" onClick={() => setOpen({ pick: p, group: g })} aria-label={`Why ${p.name ?? p.sku_code} is suggested`}
+                        <button type="button" onClick={() => openPick(p, g)} aria-label={`Why ${p.name ?? p.sku_code} is suggested`}
                           className="block aspect-square w-full overflow-hidden rounded-xl bg-stone-100">
                           {p.image_url && (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={p.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
                           )}
                         </button>
-                        {view === "new" && (p.novelty ?? 0) >= DISTINCT ? <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-maroon-800">Distinct look</span>
+                        {view === "worth" && (p.novelty ?? 0) >= DISTINCT ? <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-maroon-800">Distinct look</span>
                           : p.is_new && <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-1.5 text-[0.625rem] font-semibold text-ink-blue">Not sold yet</span>}
                         <button type="button" role="checkbox" aria-checked={sel.has(p.sku_code)} aria-label={`Select ${p.name ?? p.sku_code}`}
                           onClick={() => toggle([p.sku_code], !sel.has(p.sku_code))}
@@ -192,6 +167,9 @@ export function PushList() {
                           </a>
                         )}
                       </p>
+                      {view === "worth" && p.expected_atc != null
+                        ? <p className="truncate text-[0.6875rem] font-semibold text-stone-800">{percent(Number(p.expected_atc))} cart rate</p>
+                        : p.chance != null && <p className="truncate text-[0.6875rem] font-semibold text-stone-800">{percent(Number(p.chance))} chance</p>}
                       <p className="truncate text-[0.6875rem] text-stone-400">
                         {p.units_recent ? `${p.units_recent} sold` : p.views_recent ? `${p.views_recent.toLocaleString("en-IN")} views` : "No traffic yet"}
                         {p.atc_recent ? ` · ${p.atc_recent} to cart` : ""}
@@ -199,6 +177,8 @@ export function PushList() {
     </>
   );
 
+  const filters = useMemo(() => ({ brand, category, type, band }), [brand, category, type, band]);
+  const onError = useCallback((error: string) => setMsg({ error }), []);
   const m = run?.metrics;
   const month = run?.data_month ? monthLabel(run.data_month) : "";
 
@@ -234,7 +214,7 @@ export function PushList() {
         <>
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <Segmented value={view} onChange={setView}
-              options={[{ value: "groups" as const, label: "Best bets" }, { value: "new" as const, label: "New designs" }]} />
+              options={[{ value: "groups" as const, label: "Best bets" }, { value: "similar" as const, label: "Like best sellers" }, { value: "worth" as const, label: "Worth showing" }]} />
             <Segmented value={brand} onChange={(v) => { setBrand(v); setShown(PAGE); }}
               options={[{ value: "all" as const, label: "All" }, { value: "Tanishq" as const, label: "Tanishq" }, { value: "Mia" as const, label: "Mia" }]} />
             <Select className={input} value={category} onChange={(e) => { setCategory(e.target.value); setShown(PAGE); }}>
@@ -249,35 +229,20 @@ export function PushList() {
               <option value="all">All prices</option>
               {bands.map((b) => <option key={b} value={b}>{b}</option>)}
             </Select>
-            <label className="flex items-center gap-2 text-sm text-stone-700">
-              {view === "groups"
-                ? <><Checkbox checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only products not sold yet</>
-                : <><Checkbox checked={onlyDistinct} onChange={(e) => setOnlyDistinct(e.target.checked)} /> Only distinct looks</>}
-            </label>
+            {view !== "similar" && (
+              <label className="flex items-center gap-2 text-sm text-stone-700">
+                {view === "groups"
+                  ? <><Checkbox checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only products not sold yet</>
+                  : <><Checkbox checked={onlyDistinct} onChange={(e) => setOnlyDistinct(e.target.checked)} /> Only distinct looks</>}
+              </label>
+            )}
           </div>
 
-          {view === "new" && (
-            <>
-              <p className="mb-3 max-w-3xl text-sm text-stone-600">
-                In stock, never sold and hardly seen yet. Ranked against each other on their design and how similar designs did.
-                With no history of their own the chances are low, so give these a small test push and judge them by views and add-to-carts.
-              </p>
-              {!fresh ? <TableSkeleton /> : !fresh.length ? <Empty hint="If the list was made before this view was added, press Refresh list.">No new designs match these filters</Empty> : (
-                <Card>
-                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-                    {fresh.slice(0, freshShown).map((p) => {
-                      const g = groups.find((x) => x.group_key === p.group_key);
-                      return g ? <li key={p.sku_code} className="min-w-0">{tile(p, g)}</li> : null;
-                    })}
-                  </ul>
-                </Card>
-              )}
-              {fresh && fresh.length > freshShown && (
-                <div className="mt-4 flex justify-center">
-                  <button type="button" className={btnGhost} onClick={() => setFreshShown((n) => n + NEW_PAGE)}>Show more designs</button>
-                </div>
-              )}
-            </>
+          {view === "similar" && (
+            <SimilarToSellers runId={run.id} filters={filters} groups={groups} tile={tile} selected={sel} toggle={toggle} onError={onError} />
+          )}
+          {view === "worth" && (
+            <WorthShowing runId={run.id} filters={filters} groups={groups} tile={tile} onlyDistinct={onlyDistinct} metrics={m ?? null} onError={onError} />
           )}
 
           {view === "groups" && !visible.length && <Empty>No groups match these filters</Empty>}
