@@ -229,17 +229,15 @@ export function PushList() {
               <option value="all">All prices</option>
               {bands.map((b) => <option key={b} value={b}>{b}</option>)}
             </Select>
-            {view !== "similar" && (
-              <label className="flex items-center gap-2 text-sm text-stone-700">
-                {view === "groups"
-                  ? <><Checkbox checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only products not sold yet</>
-                  : <><Checkbox checked={onlyDistinct} onChange={(e) => setOnlyDistinct(e.target.checked)} /> Only distinct looks</>}
-              </label>
-            )}
+            <label className="flex items-center gap-2 text-sm text-stone-700">
+              {view === "worth"
+                ? <><Checkbox checked={onlyDistinct} onChange={(e) => setOnlyDistinct(e.target.checked)} /> Only distinct looks</>
+                : <><Checkbox checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only products not sold yet</>}
+            </label>
           </div>
 
           {view === "similar" && (
-            <SimilarToSellers runId={run.id} filters={filters} groups={groups} tile={tile} selected={sel} toggle={toggle} onError={onError} />
+            <SimilarToSellers runId={run.id} filters={filters} groups={groups} tile={tile} onlyNew={onlyNew} selected={sel} toggle={toggle} onError={onError} />
           )}
           {view === "worth" && (
             <WorthShowing runId={run.id} filters={filters} groups={groups} tile={tile} onlyDistinct={onlyDistinct} metrics={m ?? null} onError={onError} />

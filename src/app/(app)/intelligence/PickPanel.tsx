@@ -7,14 +7,14 @@ import { monthLabel } from "@/lib/dataUpload/prepare";
 import { inr } from "./types";
 
 export type Similar = { sku: string; name: string; units: number; last_month: string; price: number | null; image_url: string | null; same: string[] };
-export type Seller = Similar & { product_url: string | null };
 export type Pick = {
   sku_code: string; group_key: string; rank: number; is_new: boolean; units_recent: number; views_recent: number; atc_recent: number;
   price: number | null; name: string | null; image_url: string | null; product_url: string | null;
   is_fresh?: boolean; novelty?: number | null;
   /** Add-to-carts per view to expect once shoppers see it. Only for products that have not sold. */
   expected_atc?: number | null;
-  seller?: Seller | null; seller_sku?: string | null;
+  /** The best seller it looks like. */
+  seller?: Similar | null; seller_sku?: string | null;
   chance: number | null; history: "sold" | "viewed" | "unseen" | null;
   reasons: Record<string, number> | null;
   lookalikes: Similar[] | null;
