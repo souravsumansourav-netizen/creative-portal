@@ -184,7 +184,7 @@ export function WorthShowing({ runId, filters, groups, tile, onlyDistinct, metri
           {" "}Of the {num(stock.unsold)} not sold yet, {num(list.length)} are here{filters.category === "all" ? ", the best three of each kind. Choose a category to see all of them." : onlyDistinct ? "." : ". The rest have had their views or sold out since."}
         </p>
       )}
-      {!list ? <TableSkeleton /> : !list.length ? <Empty hint="If the list was made before this section was added, press Refresh list.">Nothing matches these filters</Empty> : (
+      {!list ? <TableSkeleton /> : !list.length ? <Empty hint="The list may have been made before this section was added. It fills in at the next refresh.">Nothing matches these filters</Empty> : (
         <Card>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
             {list.slice(0, shown).map((p) => {

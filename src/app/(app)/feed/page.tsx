@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ExternalLink, Radio, Search } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { useLiveData } from "@/lib/hooks";
@@ -48,6 +48,7 @@ type FeedRun = {
   error: string | null;
 };
 
+type Count = { brand: string | null; category: string | null; stock_status: FeedStatus; products: number };
 type Tab = "in_stock" | "out_of_stock" | "changes";
 type Brand = "all" | "Tanishq" | "Mia";
 type Sort = "newest" | "changed" | "price_desc" | "price_asc" | "name";
@@ -91,19 +92,72 @@ const EVENT_TONE: Record<FeedEvent["event"], string> = {
   relisted: "bg-apple-purple/[0.12] text-ink-purple",
 };
 
-async function fetchProducts(): Promise<FeedProduct[]> {
-  const sb = supabaseBrowser();
-  const out: FeedProduct[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await sb
-      .from("tanishq_feed_products")
-      .select("sku_code,name,brand,category,gender,jewellery_type,metal_colour,karatage,price,stock_status,product_url,image_url,first_seen_at,stock_changed_at,last_in_stock_at")
-      .order("sku_code", { ascending: true })
-      .range(from, from + PAGE - 1);
-    if (error) throw error;
-    out.push(...((data ?? []) as FeedProduct[]));
-    if (!data || data.length < PAGE) return out;
+const COLUMNS = "sku_code,name,brand,category,gender,jewellery_type,metal_colour,karatage,price,stock_status,product_url,image_url,first_seen_at,stock_changed_at,last_in_stock_at";
+const from = (table: string) => supabaseBrowser().from(table);
+
+/** Runs a query, and once more after a short wait if the database was too busy to finish it. */
+async function read<T>(query: () => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null; count?: number | null }>) {
+  let res = await query();
+  if (res.error?.code === "57014") {
+    await new Promise((r) => setTimeout(r, 2000));
+    res = await query();
   }
+  if (res.error?.code === "57014") throw new Error("The database is busy right now. Wait a minute, then reload the page.");
+  if (res.error) throw res.error;
+  return { rows: (res.data ?? []) as T[], count: res.count ?? null };
+}
+
+/** In-stock products only. The other 40,000 load a page at a time, when their tab is open. */
+async function fetchInStock(): Promise<FeedProduct[]> {
+  const out: FeedProduct[] = [];
+  for (;;) {
+    const after = out[out.length - 1]?.sku_code ?? "";
+    const { rows } = await read<FeedProduct>(() => from("tanishq_feed_products").select(COLUMNS)
+      .eq("stock_status", "in_stock").gt("sku_code", after).order("sku_code").limit(PAGE));
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
+}
+
+/** Two weeks of changes, with the products they are about (`known` ones are already loaded). */
+async function fetchChanges(known: FeedProduct[]) {
+  const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const events: FeedEvent[] = [];
+  for (let at = 0; at < 2000; at += PAGE) {
+    const { rows } = await read<FeedEvent>(() => from("tanishq_feed_events").select("id,sku_code,event,at,old_price,new_price")
+      .gte("at", since).neq("event", "new").order("at", { ascending: false }).order("id").range(at, at + PAGE - 1));
+    events.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  const have = new Set(known.map((p) => p.sku_code));
+  const codes = [...new Set(events.map((e) => e.sku_code))].filter((c) => !have.has(c));
+  const products: FeedProduct[] = [];
+  for (let i = 0; i < codes.length; i += 200) {
+    products.push(...(await read<FeedProduct>(() => from("tanishq_feed_products").select(COLUMNS).in("sku_code", codes.slice(i, i + 200)))).rows);
+  }
+  return { events, products };
+}
+
+type OutFilters = { brand: Brand; category: string; band: BandKey; q: string; sort: Sort };
+/** One screen of out-of-stock products, filtered and sorted by the database. */
+function fetchOutOfStock({ brand, category, band, q, sort }: OutFilters, start: number, size: number) {
+  return read<FeedProduct>(() => {
+    let query = supabaseBrowser().from("tanishq_feed_products").select(COLUMNS, { count: "exact" }).eq("stock_status", "out_of_stock");
+    if (brand !== "all") query = query.eq("brand", brand);
+    if (category !== "all") query = query.eq("category", category);
+    const b = PRICE_BANDS.find((x) => x.key === band);
+    if (b && "min" in b) query = query.gte("price", b.min);
+    // a product without a price counts as 0, as it does in the other tabs
+    if (b && "max" in b) query = "min" in b ? query.lt("price", b.max) : query.or(`price.lt.${b.max},price.is.null`);
+    const text = q.trim().replace(/["\\%*]/g, "");
+    if (text) query = query.or(`sku_code.ilike."%${text}%",name.ilike."%${text}%"`);
+    if (sort === "newest") query = query.order("first_seen_at", { ascending: false });
+    if (sort === "changed") query = query.order("stock_changed_at", { ascending: false });
+    if (sort === "price_desc") query = query.order("price", { ascending: false, nullsFirst: false });
+    if (sort === "price_asc") query = query.order("price", { ascending: true, nullsFirst: true });
+    if (sort === "name") query = query.order("name");
+    return query.order("sku_code").range(start, start + size - 1);
+  });
 }
 
 const dateFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
@@ -117,7 +171,11 @@ function daysSince(iso?: string | null): number | null {
 
 export default function LiveFeedPage() {
   const [products, setProducts] = useState<FeedProduct[]>([]);
-  const [events, setEvents] = useState<FeedEvent[]>([]);
+  const [countRows, setCountRows] = useState<Count[]>([]);
+  const [changes, setChanges] = useState<{ events: FeedEvent[]; products: FeedProduct[] } | null>(null);
+  const [out, setOut] = useState<{ rows: FeedProduct[]; count: number } | null>(null);
+  const [more, setMore] = useState(false);
+  const [tabError, setTabError] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<FeedRun | null>(null);
   const [lastOk, setLastOk] = useState<FeedRun | null>(null);
 
@@ -131,41 +189,71 @@ export default function LiveFeedPage() {
   const [shown, setShown] = useState(SHOW_STEP);
 
   const { loading, error } = useLiveData(async () => {
-    const sb = supabaseBrowser();
-    const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
-    const [prods, ev, run, ok] = await Promise.all([
-      fetchProducts(),
-      sb.from("tanishq_feed_events").select("id,sku_code,event,at,old_price,new_price")
-        .gte("at", since).neq("event", "new").order("at", { ascending: false }).limit(2000),
-      sb.from("tanishq_feed_runs").select("id,started_at,finished_at,status,products_seen,in_stock,out_of_stock,error")
-        .neq("status", "running").order("started_at", { ascending: false }).limit(1),
-      sb.from("tanishq_feed_runs").select("id,started_at,finished_at,status,products_seen,in_stock,out_of_stock,error")
-        .eq("status", "ok").order("finished_at", { ascending: false }).limit(1),
+    const runColumns = "id,started_at,finished_at,status,products_seen,in_stock,out_of_stock,error";
+    const [prods, counted, run, ok] = await Promise.all([
+      fetchInStock(),
+      read<Count>(() => from("tanishq_feed_counts").select("*")),
+      read<FeedRun>(() => from("tanishq_feed_runs").select(runColumns).neq("status", "running").order("started_at", { ascending: false }).limit(1)),
+      read<FeedRun>(() => from("tanishq_feed_runs").select(runColumns).eq("status", "ok").order("finished_at", { ascending: false }).limit(1)),
     ]);
-    if (ev.error) throw ev.error;
-    if (run.error) throw run.error;
-    if (ok.error) throw ok.error;
-    setLastOk(((ok.data ?? [])[0] as FeedRun | undefined) ?? null);
     setProducts(prods);
-    setEvents((ev.data ?? []) as FeedEvent[]);
-    setLastRun(((run.data ?? [])[0] as FeedRun | undefined) ?? null);
+    setCountRows(counted.rows);
+    setLastRun(run.rows[0] ?? null);
+    setLastOk(ok.rows[0] ?? null);
+    setChanges(null); // read again if that tab is open
   }, ["tanishq_feed_runs"]);
 
-  const bySku = useMemo(() => new Map(products.map((p) => [p.sku_code, p])), [products]);
+  useEffect(() => {
+    if (tab !== "changes" || loading || changes) return;
+    let live = true;
+    setTabError(null);
+    fetchChanges(products).then((c) => live && setChanges(c)).catch((e) => live && setTabError((e as Error).message));
+    return () => { live = false; };
+  }, [tab, loading, changes, products]);
+
+  const outFilters = useMemo(() => ({ brand, category, band, q: query, sort }), [brand, category, band, query, sort]);
+  useEffect(() => {
+    if (tab !== "out_of_stock") return;
+    let live = true;
+    setOut(null);
+    setTabError(null);
+    const t = setTimeout(() => { // wait for a pause in typing
+      fetchOutOfStock(outFilters, 0, SHOW_STEP)
+        .then((r) => live && setOut({ rows: r.rows, count: r.count ?? r.rows.length }))
+        .catch((e) => live && setTabError((e as Error).message));
+    }, outFilters.q ? 300 : 0);
+    return () => { live = false; clearTimeout(t); };
+  }, [tab, outFilters, lastOk?.id]);
+
+  async function showMore() {
+    if (tab !== "out_of_stock") return setShown((n) => n + SHOW_STEP * 2);
+    const before = out;
+    if (!before || more) return;
+    setMore(true);
+    try {
+      const r = await fetchOutOfStock(outFilters, before.rows.length, SHOW_STEP * 2);
+      // dropped if the filters changed meanwhile
+      setOut((now) => (now === before ? { rows: [...before.rows, ...r.rows], count: r.count ?? before.count } : now));
+    } catch (e) {
+      setTabError((e as Error).message);
+    }
+    setMore(false);
+  }
+
+  const bySku = useMemo(() => new Map([...products, ...(changes?.products ?? [])].map((p) => [p.sku_code, p])), [products, changes]);
 
   const counts = useMemo(() => {
     const c = { in_stock: 0, out_of_stock: 0 };
-    for (const p of products) {
-      if (brand !== "all" && p.brand !== brand) continue;
-      if (p.stock_status === "in_stock") c.in_stock++;
-      else if (p.stock_status === "out_of_stock") c.out_of_stock++;
+    for (const r of countRows) {
+      if (brand !== "all" && r.brand !== brand) continue;
+      if (r.stock_status !== "delisted") c[r.stock_status] += r.products;
     }
     return c;
-  }, [products, brand]);
+  }, [countRows, brand]);
 
   const categories = useMemo(
-    () => Array.from(new Set(products.map((p) => p.category).filter(Boolean) as string[])).sort(),
-    [products],
+    () => Array.from(new Set(countRows.map((r) => r.category).filter(Boolean) as string[])).sort(),
+    [countRows],
   );
 
   const matches = (p: FeedProduct | undefined) => {
@@ -182,7 +270,8 @@ export default function LiveFeedPage() {
 
   const rows = useMemo(() => {
     if (tab === "changes") return [];
-    const list = products.filter((p) => p.stock_status === tab && matches(p));
+    if (tab === "out_of_stock") return out?.rows ?? [];
+    const list = products.filter(matches);
     const cmp: Record<Sort, (a: FeedProduct, b: FeedProduct) => number> = {
       newest: (a, b) => b.first_seen_at.localeCompare(a.first_seen_at) || a.sku_code.localeCompare(b.sku_code),
       changed: (a, b) => b.stock_changed_at.localeCompare(a.stock_changed_at),
@@ -192,15 +281,17 @@ export default function LiveFeedPage() {
     };
     return list.sort(cmp[sort]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [products, tab, brand, category, band, query, sort]);
+  }, [products, out, tab, brand, category, band, query, sort]);
 
   const changeRows = useMemo(() => {
     if (tab !== "changes") return [];
-    return events.filter((e) => (eventKind === "all" || e.event === eventKind) && matches(bySku.get(e.sku_code)));
+    return (changes?.events ?? []).filter((e) => (eventKind === "all" || e.event === eventKind) && matches(bySku.get(e.sku_code)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [events, tab, eventKind, brand, category, band, query, bySku]);
+  }, [changes, tab, eventKind, brand, category, band, query, bySku]);
 
-  const total = tab === "changes" ? changeRows.length : rows.length;
+  const total = tab === "changes" ? changeRows.length : tab === "out_of_stock" ? out?.count ?? 0 : rows.length;
+  const visibleCount = tab === "out_of_stock" ? rows.length : shown;
+  const waiting = !tabError && ((tab === "changes" && !changes) || (tab === "out_of_stock" && !out));
 
   const resetShown = <T,>(set: (v: T) => void) => (v: T) => { set(v); setShown(SHOW_STEP); };
 
@@ -222,7 +313,7 @@ export default function LiveFeedPage() {
           </span>
         )}
       </PageHeader>
-      <Msg error={error} />
+      <Msg error={error ?? tabError} />
 
       {stale && (
         <div className="mb-4 flex items-start gap-3 rounded-2xl border border-apple-red/20 bg-apple-red/[0.06] p-4 text-sm text-ink-red">
@@ -299,7 +390,7 @@ export default function LiveFeedPage() {
         </div>
       </Card>
 
-      {loading ? <TableSkeleton /> : !products.length ? (
+      {loading || waiting ? <TableSkeleton /> : error || (tabError && !total) ? null : !products.length ? (
         <Empty icon={Radio} hint="The first refresh fills this page. It runs every 12 hours, or start it from GitHub Actions → Tanishq Feed.">
           No feed yet
         </Empty>
@@ -346,7 +437,7 @@ export default function LiveFeedPage() {
                       </tr>
                     );
                   })
-                : rows.slice(0, shown).map((p) => {
+                : (tab === "out_of_stock" ? rows : rows.slice(0, shown)).map((p) => {
                     const since = daysSince(p.stock_changed_at);
                     return (
                       <tr key={p.sku_code} className="border-t border-black/[0.05]">
@@ -367,10 +458,10 @@ export default function LiveFeedPage() {
                   })}
             </tbody>
           </table>
-          {shown < total && (
+          {visibleCount < total && (
             <div className="border-t border-black/[0.05] p-3 text-center">
-              <button type="button" className={btnGhost} onClick={() => setShown((n) => n + SHOW_STEP * 2)}>
-                Show more ({(total - shown).toLocaleString("en-IN")} left)
+              <button type="button" className={btnGhost} disabled={more} onClick={showMore}>
+                Show more ({(total - visibleCount).toLocaleString("en-IN")} left)
               </button>
             </div>
           )}

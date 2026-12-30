@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ExternalLink, Play, Send, Sparkles } from "lucide-react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { invoke, rpc } from "@/lib/api";
+import { useViewMode } from "@/lib/viewMode";
 import { useLiveData } from "@/lib/hooks";
 import { btn, btnGhost, Card, Empty, input, Msg } from "@/components/ui";
 import { Checkbox, Segmented, Select, TableSkeleton } from "@/components/controls";
@@ -43,6 +44,10 @@ export function PushList() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<{ pick: Pick; group: Group } | null>(null);
+  const [mayRefresh, setMayRefresh] = useState(false); // one named admin; the server checks it again
+  const viewMode = useViewMode();
+  useEffect(() => { rpc<boolean>("can_refresh_push_list", {}).then((ok) => setMayRefresh(ok === true)).catch(() => {}); }, []);
+  const showRefresh = mayRefresh && viewMode !== "reviewer";
   const closePanel = useCallback(() => setOpen(null), []);
   const [msg, setMsg] = useState<{ error?: string; ok?: string }>({});
 
@@ -203,13 +208,15 @@ export function PushList() {
           {latest?.status === "running" && <p className="mt-1 text-sm text-ink-orange">A new list is being worked out…</p>}
           {latest?.status === "error" && <p className="mt-1 text-sm text-ink-red">The last run failed: {latest.error?.slice(0, 200)}</p>}
         </div>
-        <button type="button" className={btn} disabled={busy || latest?.status === "running"} onClick={onRun}>
-          <Play size={14} /> Refresh list
-        </button>
+        {showRefresh && (
+          <button type="button" className={btn} disabled={busy || latest?.status === "running"} onClick={onRun}>
+            <Play size={14} /> Refresh list
+          </button>
+        )}
       </Card>
 
       {loading ? <TableSkeleton /> : !run ? (
-        <Empty icon={Sparkles} hint="Upload two months in a row in Data Uploader, then press Refresh list.">No push list yet</Empty>
+        <Empty icon={Sparkles} hint={showRefresh ? "Upload two months in a row in Data Uploader, then press Refresh list." : "It appears here once an admin has made one."}>No push list yet</Empty>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-3">

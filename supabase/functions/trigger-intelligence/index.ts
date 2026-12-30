@@ -4,10 +4,16 @@ import { authenticate, HttpError, json, serve } from "../_shared/common.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST required");
-  await authenticate(req, ["approver", "uploader"]);
+  const { client } = await authenticate(req, ["approver", "uploader"]);
 
   const body = await req.json().catch(() => ({})) as { batch_id?: unknown; job?: unknown };
   const batchId = typeof body.batch_id === "string" ? body.batch_id.trim() : "";
+
+  const predictor = body.job === "predictor"; // takes no inputs
+  if (predictor) {
+    const { data: allowed, error } = await client.rpc("can_refresh_push_list");
+    if (error || allowed !== true) throw new HttpError(403, "Only the push list owner can refresh it.");
+  }
 
   const githubToken = Deno.env.get("GITHUB_TOKEN");
   if (!githubToken) {
@@ -18,7 +24,6 @@ serve(async (req) => {
   }
 
   const repo = Deno.env.get("GITHUB_INTEL_REPO") || "souravsumansourav-netizen/scrapper-p";
-  const predictor = body.job === "predictor"; // takes no inputs
   const workflow = predictor ? "predictor.yml" : Deno.env.get("GITHUB_INTEL_WORKFLOW") || "train_intelligence.yml";
   const ref = Deno.env.get("GITHUB_INTEL_BRANCH") || "main";
   const url = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`;

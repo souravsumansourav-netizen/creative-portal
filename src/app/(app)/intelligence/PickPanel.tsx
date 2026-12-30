@@ -90,7 +90,7 @@ export function PickPanel({ pick, month, target, evidence, selected, onSelect, o
 
         <div className="flex-1 space-y-6 overflow-y-auto p-4">
           {pick.chance == null ? (
-            <p className="text-sm text-stone-600">This list was made before explanations were added. Press Refresh list to get them.</p>
+            <p className="text-sm text-stone-600">This list was made before explanations were added. They appear at the next refresh.</p>
           ) : (
             <>
               <section>
