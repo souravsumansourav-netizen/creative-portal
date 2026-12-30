@@ -26,5 +26,5 @@ export function useViewMode(): ViewMode | null {
   );
 }
 
-/** Screens a reviewer may open (everything an approver can see, plus the shot detail page). */
-export const REVIEWER_PATHS = ["/triage", "/intelligence", "/data", "/analytics", "/review", "/rework", "/library", "/routing", "/dashboard", "/production", "/shots"];
+/** Screens a reviewer may open (what an approver can see, plus the shot detail page). */
+export const REVIEWER_PATHS = ["/triage", "/review", "/rework", "/library", "/routing", "/dashboard", "/production", "/shots"];

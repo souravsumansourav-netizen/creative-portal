@@ -4,7 +4,7 @@ import { authenticate, HttpError, json, serve } from "../_shared/common.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") throw new HttpError(405, "POST required");
-  const { client } = await authenticate(req, ["approver", "uploader"]);
+  const { client } = await authenticate(req, []);
 
   const body = await req.json().catch(() => ({})) as { batch_id?: unknown; job?: unknown };
   const batchId = typeof body.batch_id === "string" ? body.batch_id.trim() : "";
