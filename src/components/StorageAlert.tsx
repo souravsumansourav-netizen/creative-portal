@@ -14,7 +14,7 @@ export function StorageAlert() {
     let live = true;
     const check = () => rpc<number>("storage_used_bytes", {}).then((n) => live && setUsed(Number(n))).catch(() => {});
     check();
-    const t = setInterval(check, 60_000);
+    const t = setInterval(check, 30 * 60_000); // storage grows slowly
     return () => { live = false; clearInterval(t); };
   }, []);
 

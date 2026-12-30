@@ -1,0 +1,46 @@
+-- 0038: work out the signed-in person's role once per query on the remaining tables.
+-- A bare auth_role() or auth.uid() in a policy runs for every row read; (select ...) runs once. Who can see or change what is the same.
+-- Written from the live policies, changing only those two calls. Insert-only policies check one new row at a time and are left alone.
+alter policy admin_all on public.assets using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy admin_all on public.batches using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy batches_read on public.batches using (((select auth.uid()) IS NOT NULL));
+alter policy admin_all on public.profiles using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy profiles_read on public.profiles using (((select auth.uid()) IS NOT NULL));
+alter policy admin_all on public.routings using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy routings_approver_select on public.routings using (((select auth_role()) = 'approver'::role_enum));
+alter policy routings_approver_update on public.routings using (((select auth_role()) = 'approver'::role_enum)) with check (((select auth_role()) = 'approver'::role_enum));
+alter policy routings_pdp_select on public.routings using ((((select auth_role()) = 'pdp_uploader'::role_enum) AND (destination = 'pdp'::destination_enum) AND released));
+alter policy routings_pdp_update on public.routings using ((((select auth_role()) = 'pdp_uploader'::role_enum) AND (destination = 'pdp'::destination_enum) AND released)) with check ((((select auth_role()) = 'pdp_uploader'::role_enum) AND (destination = 'pdp'::destination_enum) AND released));
+alter policy routings_perf_select on public.routings using ((((select auth_role()) = 'performance'::role_enum) AND (destination = 'performance'::destination_enum) AND released));
+alter policy routings_perf_update on public.routings using ((((select auth_role()) = 'performance'::role_enum) AND (destination = 'performance'::destination_enum) AND released)) with check ((((select auth_role()) = 'performance'::role_enum) AND (destination = 'performance'::destination_enum) AND released));
+alter policy admin_all on public.shot_comments using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy comments_approver_select on public.shot_comments using (((select auth_role()) = 'approver'::role_enum));
+alter policy comments_creator_select on public.shot_comments using ((((select auth_role()) = 'creator'::role_enum) AND creator_owns_shot(shot_id)));
+alter policy admin_all on public.shot_versions using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy versions_approver_select on public.shot_versions using (((select auth_role()) = 'approver'::role_enum));
+alter policy versions_approver_update on public.shot_versions using (((select auth_role()) = 'approver'::role_enum)) with check (((select auth_role()) = 'approver'::role_enum));
+alter policy versions_creator_select on public.shot_versions using ((((select auth_role()) = 'creator'::role_enum) AND creator_owns_shot(shot_id)));
+alter policy versions_output_select on public.shot_versions using ((((select auth_role()) = ANY (ARRAY['pdp_uploader'::role_enum, 'performance'::role_enum])) AND output_sees_shot(shot_id)));
+alter policy admin_all on public.shots using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy shots_approver_select on public.shots using (((select auth_role()) = 'approver'::role_enum));
+alter policy shots_creator_select on public.shots using ((((select auth_role()) = 'creator'::role_enum) AND (creator_id = (select auth.uid()))));
+alter policy shots_output_select on public.shots using ((((select auth_role()) = ANY (ARRAY['pdp_uploader'::role_enum, 'performance'::role_enum])) AND output_sees_shot(id)));
+alter policy shots_uploader_select on public.shots using ((((select auth_role()) = 'uploader'::role_enum) AND uploader_owns_sku(sku_id)));
+alter policy admin_all on public.sku_market_data using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy sku_market_data_select on public.sku_market_data using (((select auth_role()) = ANY (ARRAY['approver'::role_enum, 'uploader'::role_enum])));
+alter policy admin_all on public.sku_market_snapshots using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy sku_market_snapshots_select on public.sku_market_snapshots using (((select auth_role()) = ANY (ARRAY['approver'::role_enum, 'uploader'::role_enum])));
+alter policy admin_all on public.skus using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy skus_approver_select on public.skus using (((select auth_role()) = 'approver'::role_enum));
+alter policy skus_approver_update on public.skus using (((select auth_role()) = 'approver'::role_enum)) with check (((select auth_role()) = 'approver'::role_enum));
+alter policy skus_creator_select on public.skus using ((((select auth_role()) = 'creator'::role_enum) AND creator_owns_sku(id)));
+alter policy skus_output_select on public.skus using ((((select auth_role()) = ANY (ARRAY['pdp_uploader'::role_enum, 'performance'::role_enum])) AND output_sees_sku(id)));
+alter policy skus_uploader_select on public.skus using ((((select auth_role()) = 'uploader'::role_enum) AND (upload_id IS NOT NULL) AND uploader_owns_sku(id)));
+alter policy admin_all on public.transitions using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy transitions_approver_select on public.transitions using (((select auth_role()) = 'approver'::role_enum));
+alter policy admin_all on public.uploads using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy uploads_approver_select on public.uploads using (((select auth_role()) = 'approver'::role_enum));
+alter policy uploads_uploader_select on public.uploads using ((((select auth_role()) = 'uploader'::role_enum) AND (uploaded_by = (select auth.uid()))));
+alter policy admin_all on public.version_references using (((select auth_role()) = 'admin'::role_enum)) with check (((select auth_role()) = 'admin'::role_enum));
+alter policy refs_approver_select on public.version_references using (((select auth_role()) = 'approver'::role_enum));
+alter policy refs_creator_select on public.version_references using ((((select auth_role()) = 'creator'::role_enum) AND (EXISTS ( SELECT 1 FROM shot_versions v WHERE ((v.id = version_references.version_id) AND creator_owns_shot(v.shot_id))))));
